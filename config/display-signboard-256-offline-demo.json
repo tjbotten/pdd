@@ -43,7 +43,7 @@
       "label": "Handicapped",
       "icon": "accessibility",
       "hint": "Handicapped / disabled bays (MQTT key: disabled)",
-      "color": "#1e4d9c",
+      "color": "#0a2a6b",
       "pad": 2
     },
     {

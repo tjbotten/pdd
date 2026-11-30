@@ -54,7 +54,7 @@ The board is a **subscriber only**. Publishers (Node-RED, demo script) use MQTT 
 | B4 | yes | yes | omitted |
 | B5 | yes | yes | omitted |
 
-Header: **Welcome to Standard Bank Baker Street** (no “Free Bays” title). Handicapped column uses the accessibility icon in navy (`#1e4d9c`), not “HC” text.
+Header: **Welcome to Standard Bank Baker Street** (no “Free Bays” title). Handicapped column uses the accessibility icon in navy (`#0a2a6b`), not “HC” text.
 
 Wealth / special bays are ignored on this board.
 

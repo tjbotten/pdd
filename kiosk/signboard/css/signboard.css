@@ -110,7 +110,12 @@ body.debug-cursor {
 }
 
 .col-head[data-bay="disabled"] {
-  color: #1e4d9c;
+  color: #0a2a6b;
+}
+
+.cell[data-bay="disabled"] .count {
+  /* Keep navy dark — glow soft enough not to read as sky blue */
+  text-shadow: 0 0 5px color-mix(in srgb, #0a2a6b 28%, transparent);
 }
 
 .col-head[data-bay="ev"] {
