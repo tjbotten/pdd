@@ -1,7 +1,7 @@
 {
   "displayId": "signboard-256-offline-demo",
   "siteId": "pgs-demo-offline",
-  "title": "FREE BAYS",
+  "title": "Welcome to Standard Bank Baker Street",
   "board": "256x144",
   "broker": {
     "url": "ws://127.0.0.1:19999",
@@ -34,15 +34,16 @@
   "bayTypes": [
     {
       "id": "general",
-      "label": "GEN",
+      "label": "Parking",
       "color": "#39ff14",
       "pad": 3
     },
     {
       "id": "disabled",
-      "label": "HC",
+      "label": "Handicapped",
+      "icon": "accessibility",
       "hint": "Handicapped / disabled bays (MQTT key: disabled)",
-      "color": "#3aa0ff",
+      "color": "#1e4d9c",
       "pad": 2
     },
     {

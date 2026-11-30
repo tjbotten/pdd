@@ -104,7 +104,8 @@ Each physical screen loads a JSON config:
 - `displayId`, `siteId`, `title`
 - `broker.url` — same WebSocket convention
 - `levels[]` — `{ id, label, showEv }` (EV only where `showEv: true`)
-- `bayTypes[]` — `general` / `disabled` (HC) / `ev` labels + colours
+- `bayTypes[]` — `general` (Parking) / `disabled` (handicapped icon, navy) / `ev` labels + colours
+- `title` — welcome line shown above the grid
 - `defaults` — map of level id → count object
 
 Pass a custom file with `?config=...` (portrait: `../config/display-b1.json`; signboard: `../../config/display-signboard-256.json`).

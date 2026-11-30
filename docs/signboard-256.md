@@ -47,12 +47,14 @@ The board is a **subscriber only**. Publishers (Node-RED, demo script) use MQTT 
 
 ## What it shows
 
-| Level | GEN (`general`) | HC (`disabled` = handicapped) | EV (`ev`) |
-|-------|-----------------|-------------------------------|-----------|
+| Level | Parking (`general`) | Handicapped icon (`disabled`) | EV (`ev`) |
+|-------|---------------------|-------------------------------|-----------|
 | B2 | yes | yes | yes |
 | B3 | yes | yes | omitted |
 | B4 | yes | yes | omitted |
 | B5 | yes | yes | omitted |
+
+Header: **Welcome to Standard Bank Baker Street** (no “Free Bays” title). Handicapped column uses the accessibility icon in navy (`#1e4d9c`), not “HC” text.
 
 Wealth / special bays are ignored on this board.
 

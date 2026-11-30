@@ -7,6 +7,7 @@ import {
   connectMqtt,
   levelIdFromAvailabilityTopic,
 } from "../../js/mqtt-client.js";
+import { iconSvg } from "../../js/icons.js";
 
 const STORAGE_KEY = "pgs-signboard-last-counts";
 const params = new URLSearchParams(window.location.search);
@@ -148,17 +149,23 @@ function levelShowsEv(level) {
   return Boolean(level?.showEv);
 }
 
+function renderColHead(bay) {
+  const title = escapeAttr(bay.hint || bay.label || bay.id);
+  const color = bay.color || "currentColor";
+  if (bay.icon) {
+    return `<div class="col-head col-head-icon" data-bay="${escapeAttr(bay.id)}" title="${title}" style="color:${escapeAttr(color)}"><span class="col-head-glyph" aria-label="${escapeAttr(bay.label || bay.id)}">${iconSvg(bay.icon, color)}</span></div>`;
+  }
+  return `<div class="col-head" data-bay="${escapeAttr(bay.id)}" title="${title}" style="color:${escapeAttr(color)}">${escapeHtml(bay.label)}</div>`;
+}
+
 function renderBoard() {
   const levels = config.levels || [];
   const bayTypes = config.bayTypes || [];
-  const title = escapeHtml(config.title || "FREE BAYS");
+  const title = escapeHtml(
+    config.title || "Welcome to Standard Bank Baker Street"
+  );
 
-  const heads = bayTypes
-    .map(
-      (bay) =>
-        `<div class="col-head" data-bay="${escapeAttr(bay.id)}" title="${escapeAttr(bay.hint || bay.label)}">${escapeHtml(bay.label)}</div>`
-    )
-    .join("");
+  const heads = bayTypes.map(renderColHead).join("");
 
   const rows = levels
     .map((level) => {
