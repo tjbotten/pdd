@@ -39,24 +39,36 @@ node scripts/publish-demo.mjs --once --screen bay-counts
 
 Or open `http://localhost:8080/kiosk/?screen=welcome`.
 
-## Layout
+## Layouts
 
-Portrait composition matches the client mockup: black background, level header, GENERAL / DISABLED / EV / WEALTH AND INVESTMENT rows with large digital-style counts, Standard Bank-style footer. Only the counts change live.
+- **Portrait pillar (B1):** matches the client mockup — level header, GENERAL / DISABLED / EV / WEALTH rows, Standard Bank-style footer. Open `kiosk/`.
+- **256×144 multi-level signboard (B2–B5):** fixed 256×144 panel — GEN + HC on every level, EV only on B2. Open `kiosk/signboard/`. See [docs/signboard-256.md](docs/signboard-256.md).
+
+```bash
+# Signboard demo (same broker + static server as above)
+npm run publish:signboard
+# → http://localhost:8080/kiosk/signboard/?cursor=1
+```
+
+Point `broker.url` in [`config/display-signboard-256.json`](config/display-signboard-256.json) at Mosquitto WebSockets, e.g. `ws://192.168.1.10:9001`.
 
 ## Docs
 
 - [MQTT topic & payload schema](docs/mqtt-schema.md)
+- [256×144 signboard run notes](docs/signboard-256.md)
 - [Pi Chromium kiosk runbook](docs/pi-kiosk-runbook.md)
-- Per-display config example: [`config/display-b1.json`](config/display-b1.json)
+- Per-display config examples: [`config/display-b1.json`](config/display-b1.json), [`config/display-signboard-256.json`](config/display-signboard-256.json)
 
 ## Repo map
 
 | Path | Role |
 |------|------|
-| `kiosk/` | Static web app for Chromium kiosk mode |
-| `config/` | Per-display JSON (level, broker, topics, branding) |
+| `kiosk/` | Portrait bay-count Chromium kiosk |
+| `kiosk/signboard/` | 256×144 multi-level LED/LCD board |
+| `config/` | Per-display JSON (level(s), broker, topics, branding) |
 | `mosquitto/` | Local demo broker config (WS enabled) |
-| `scripts/publish-demo.mjs` | Sample count publisher |
+| `scripts/publish-demo.mjs` | Sample B1 count publisher |
+| `scripts/publish-signboard-demo.mjs` | Sample B2–B5 count publisher |
 | `docker-compose.yml` | Local Mosquitto |
 
 ## Production notes

@@ -1,0 +1,74 @@
+{
+  "displayId": "signboard-256-offline-demo",
+  "siteId": "pgs-demo-offline",
+  "title": "FREE BAYS",
+  "board": "256x144",
+  "broker": {
+    "url": "ws://127.0.0.1:19999",
+    "username": null,
+    "password": null,
+    "clientIdPrefix": "pgs-signboard-offline"
+  },
+  "levels": [
+    {
+      "id": "B2",
+      "label": "B2",
+      "showEv": true
+    },
+    {
+      "id": "B3",
+      "label": "B3",
+      "showEv": false
+    },
+    {
+      "id": "B4",
+      "label": "B4",
+      "showEv": false
+    },
+    {
+      "id": "B5",
+      "label": "B5",
+      "showEv": false
+    }
+  ],
+  "bayTypes": [
+    {
+      "id": "general",
+      "label": "GEN",
+      "color": "#39ff14",
+      "pad": 3
+    },
+    {
+      "id": "disabled",
+      "label": "HC",
+      "hint": "Handicapped / disabled bays (MQTT key: disabled)",
+      "color": "#3aa0ff",
+      "pad": 2
+    },
+    {
+      "id": "ev",
+      "label": "EV",
+      "color": "#c44dff",
+      "pad": 2
+    }
+  ],
+  "defaults": {
+    "B2": {
+      "general": 42,
+      "disabled": 3,
+      "ev": 2
+    },
+    "B3": {
+      "general": 88,
+      "disabled": 5
+    },
+    "B4": {
+      "general": 112,
+      "disabled": 4
+    },
+    "B5": {
+      "general": 67,
+      "disabled": 6
+    }
+  }
+}

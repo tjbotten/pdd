@@ -12,14 +12,18 @@
     "serve": "python3 -m http.server 8080",
     "publish": "node scripts/publish-demo.mjs",
     "publish:once": "node scripts/publish-demo.mjs --once",
+    "publish:signboard": "node scripts/publish-signboard-demo.mjs",
+    "publish:signboard:once": "node scripts/publish-signboard-demo.mjs --once",
     "demo": "npm run broker && npm run publish",
-    "capture": "node scripts/capture-demo.mjs"
+    "capture": "node scripts/capture-demo.mjs",
+    "capture:signboard": "node scripts/capture-signboard.mjs"
   },
   "dependencies": {
     "mqtt": "^5.10.1"
   },
   "devDependencies": {
     "aedes": "^1.2.0",
+    "puppeteer": "^25.19.0",
     "ws": "^8.22.0"
   },
   "engines": {

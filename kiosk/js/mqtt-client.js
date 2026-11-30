@@ -31,11 +31,7 @@ export function connectMqtt(config, handlers = {}) {
 
   client.on("connect", () => {
     handlers.onStatus?.(true);
-    const topics = [
-      config.topics?.availability,
-      config.topics?.screen,
-    ].filter(Boolean);
-    for (const topic of topics) {
+    for (const topic of resolveSubscribeTopics(config)) {
       client.subscribe(topic, { qos: 1 }, (err) => {
         if (err) console.warn("Subscribe failed", topic, err);
       });
@@ -70,4 +66,43 @@ export function connectMqtt(config, handlers = {}) {
       client.end(true);
     },
   };
+}
+
+/**
+ * Resolve MQTT topics to subscribe.
+ * Supports single-level `topics.availability` (string or string[]),
+ * optional `topics.screen`, and multi-level boards via `levels[]` + `siteId`
+ * → `pgs/{siteId}/levels/{levelId}/availability`.
+ */
+export function resolveSubscribeTopics(config) {
+  const topics = new Set();
+
+  const availability = config.topics?.availability;
+  if (Array.isArray(availability)) {
+    for (const topic of availability) {
+      if (topic) topics.add(topic);
+    }
+  } else if (availability) {
+    topics.add(availability);
+  }
+
+  if (config.topics?.screen) {
+    topics.add(config.topics.screen);
+  }
+
+  if (config.siteId && Array.isArray(config.levels)) {
+    for (const level of config.levels) {
+      const levelId = level?.id;
+      if (!levelId) continue;
+      topics.add(`pgs/${config.siteId}/levels/${levelId}/availability`);
+    }
+  }
+
+  return [...topics];
+}
+
+/** Parse level id from an availability topic path. */
+export function levelIdFromAvailabilityTopic(topic) {
+  const match = String(topic).match(/^pgs\/[^/]+\/levels\/([^/]+)\/availability$/);
+  return match ? match[1] : null;
 }

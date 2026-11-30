@@ -39,9 +39,9 @@ pgs/{siteId}/levels/{levelId}/availability
 | Field | Type | Required | Notes |
 |-------|------|----------|--------|
 | `general` | number | yes* | Free GENERAL bays |
-| `disabled` | number | yes* | Free DISABLED bays |
-| `ev` | number | yes* | Free EV bays |
-| `wealth_and_investment` | number | yes* | Free WEALTH AND INVESTMENT bays |
+| `disabled` | number | yes* | Free handicapped / DISABLED bays (ThingsBoard upstream key may be `handicapped`; Node-RED publishes `disabled`) |
+| `ev` | number | optional* | Free EV bays (used on B2 for the 256×144 board; portrait B1 when configured) |
+| `wealth_and_investment` | number | optional* | Free WEALTH AND INVESTMENT bays (portrait B1 only; ignored on the multi-level signboard) |
 | `levelId` | string | no | Echo for debugging |
 | `ts` | ISO-8601 string | no | Publisher timestamp |
 | `counts` | object | no | Optional nested map; same keys as above (forward-compatible) |
@@ -49,6 +49,17 @@ pgs/{siteId}/levels/{levelId}/availability
 \* Keys present in the display’s `bayTypes` config are applied; unknown keys are ignored. Missing keys leave last-known values unchanged.
 
 Bay type ids are **snake_case** and must match `config.bayTypes[].id`.
+
+### Multi-level 256×144 signboard
+
+Same availability topic pattern, one retained message **per level**. Config lists levels B2–B5; the board subscribes to each:
+
+- `pgs/{siteId}/levels/B2/availability` — `general`, `disabled`, `ev`
+- `pgs/{siteId}/levels/B3/availability` — `general`, `disabled` (no EV column)
+- `pgs/{siteId}/levels/B4/availability` — `general`, `disabled`
+- `pgs/{siteId}/levels/B5/availability` — `general`, `disabled`
+
+See [`docs/signboard-256.md`](signboard-256.md) and [`config/display-signboard-256.json`](../config/display-signboard-256.json).
 
 ### Per-display screen switch (stub)
 
@@ -76,7 +87,9 @@ Alternate welcome/info designs are deferred; this topic only proves switching wi
 
 ## Per-display config
 
-Each physical screen loads a JSON config (see `config/display-b1.json`):
+Each physical screen loads a JSON config:
+
+**Portrait (single level)** — `config/display-b1.json`:
 
 - `displayId`, `siteId`, `levelId`, `levelLabel`
 - `broker.url` — WebSocket URL, e.g. `ws://192.168.1.10:9001`
@@ -86,7 +99,15 @@ Each physical screen loads a JSON config (see `config/display-b1.json`):
 - `defaults` — seed counts before first MQTT message / when cache empty
 - `screen` — initial screen id (overridable by `?screen=` or MQTT)
 
-Pass a custom file with `?config=../config/display-b1.json`.
+**256×144 multi-level** — `config/display-signboard-256.json`:
+
+- `displayId`, `siteId`, `title`
+- `broker.url` — same WebSocket convention
+- `levels[]` — `{ id, label, showEv }` (EV only where `showEv: true`)
+- `bayTypes[]` — `general` / `disabled` (HC) / `ev` labels + colours
+- `defaults` — map of level id → count object
+
+Pass a custom file with `?config=...` (portrait: `../config/display-b1.json`; signboard: `../../config/display-signboard-256.json`).
 
 ## Offline behaviour
 
