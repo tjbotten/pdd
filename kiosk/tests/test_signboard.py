@@ -164,7 +164,7 @@ class WeatherTests(unittest.TestCase):
 
 
 class NewsTests(unittest.TestCase):
-    def test_ewn_payload_and_sky_rss_interleave(self):
+    def test_ewn_sky_and_sabc_interleave(self):
         payload = json.dumps(
             [
                 "Older local story",
@@ -189,23 +189,43 @@ class NewsTests(unittest.TestCase):
             <pubDate>Tue, 24 Nov 2026 12:12:00 +0000</pubDate>
           </item>
         </channel></rss>"""
+        sabc = b"""<?xml version="1.0"?>
+        <rss version="2.0"><channel>
+          <item>
+            <title>SABC desk headline</title>
+            <link>https://www.sabcnews.com/sabcnews/example/</link>
+            <description>A short SABC summary.</description>
+          </item>
+        </channel></rss>"""
 
         def fetch(url):
             if url == news.EWN_PAYLOAD_URL:
                 return payload
             if url == news.SKY_RSS_URL:
                 return rss
+            if url == news.SABC_RSS_URL:
+                return sabc
             raise AssertionError(url)
 
         report = news.build_report(fetch=fetch)
         self.assertTrue(report["available"])
         self.assertFalse(report["partial"])
+        self.assertEqual(news.SABC_RSS_URL, "https://www.sabcnews.com/sabcnews/feed/")
         self.assertEqual(
             [story["title"] for story in report["stories"]],
-            ["Newer local story", "World desk & overnight", "Older local story"],
+            [
+                "Newer local story",
+                "World desk & overnight",
+                "SABC desk headline",
+                "Older local story",
+            ],
         )
         self.assertEqual(report["stories"][1]["summary"], "A short international summary.")
+        self.assertEqual(report["stories"][2]["source"], "SABC News")
+        self.assertEqual(report["stories"][2]["link"], "https://www.sabcnews.com/sabcnews/example/")
         self.assertEqual(report["cycleSeconds"], 18)
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn(news.SABC_RSS_URL, readme)
 
     def test_sky_still_shows_when_ewn_fails(self):
         rss = b"""<?xml version="1.0"?><rss><channel>
@@ -222,8 +242,44 @@ class NewsTests(unittest.TestCase):
         self.assertTrue(report["partial"])
         self.assertEqual([story["source"] for story in report["stories"]], ["Sky News"])
         self.assertIn("ewn", report["errors"])
+        self.assertIn("sabc", report["errors"])
+        self.assertNotIn("sky", report["errors"])
 
-    def test_both_sources_down_is_unavailable(self):
+    def test_ewn_and_sky_keep_their_order_when_sabc_fails(self):
+        payload = json.dumps(
+            [
+                "Older local story",
+                "Newer local story",
+                "A short local summary",
+                "/2026/11/24/newer",
+                "/2026/11/23/older",
+                {"iso8601": 6},
+                "2026-11-24T12:00:00Z",
+                {"iso8601": 8},
+                "2026-11-23T08:00:00Z",
+                {"headline": 1, "subline": 2, "path": 3, "publishedAt": 5},
+                {"headline": 0, "subline": 2, "path": 4, "publishedAt": 7},
+            ]
+        ).encode()
+        rss = b"""<?xml version="1.0"?><rss><channel>
+          <item><title>World desk &amp; overnight</title><link>https://news.sky.com/story/example</link></item>
+        </channel></rss>"""
+
+        def fetch(url):
+            if url == news.EWN_PAYLOAD_URL:
+                return payload
+            if url == news.SKY_RSS_URL:
+                return rss
+            raise UpstreamError("sabc down")
+
+        report = news.build_report(fetch=fetch)
+        self.assertEqual(
+            [story["title"] for story in report["stories"]],
+            ["Newer local story", "World desk & overnight", "Older local story"],
+        )
+        self.assertEqual(list(report["errors"]), ["sabc"])
+
+    def test_all_sources_down_is_unavailable(self):
         def fetch(_url):
             raise UpstreamError("down")
 
@@ -399,6 +455,7 @@ class LiveFeedTests(unittest.TestCase):
         sources = {story["source"] for story in bulletin["stories"]}
         self.assertIn("EWN", sources)
         self.assertIn("Sky News", sources)
+        self.assertIn("SABC News", sources)
         for story in bulletin["stories"]:
             self.assertGreater(len(story["title"].strip()), 8)
             self.assertTrue(story["link"].startswith("https://"))

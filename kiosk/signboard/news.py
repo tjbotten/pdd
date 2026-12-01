@@ -7,7 +7,12 @@ article list the EWN homepage itself renders:
 
     https://www.ewn.co.za/_payload.json
 
-Headlines are whatever those two sources return. Nothing in here is a sample story.
+SABC News publishes RSS. The homepage links this feed with
+rel="alternate" type="application/rss+xml":
+
+    https://www.sabcnews.com/sabcnews/feed/
+
+Headlines are whatever those sources return. Nothing in here is a sample story.
 """
 
 from __future__ import annotations
@@ -23,6 +28,7 @@ from .http_util import UpstreamError, get_bytes
 
 EWN_PAYLOAD_URL = "https://www.ewn.co.za/_payload.json"
 SKY_RSS_URL = "https://feeds.skynews.com/feeds/rss/world.xml"
+SABC_RSS_URL = "https://www.sabcnews.com/sabcnews/feed/"
 EWN_SITE = "https://www.ewn.co.za"
 STORY_LIMIT = 8
 
@@ -155,24 +161,24 @@ def parse_rss(xml_bytes: bytes, source: str, kicker: str) -> list[dict]:
     return stories
 
 
-def interleave(first: list[dict], second: list[dict]) -> list[dict]:
+def interleave(*groups: list[dict]) -> list[dict]:
     mixed = []
     index = 0
-    while index < len(first) or index < len(second):
-        if index < len(first):
-            mixed.append(first[index])
-        if index < len(second):
-            mixed.append(second[index])
+    while any(index < len(group) for group in groups):
+        for group in groups:
+            if index < len(group):
+                mixed.append(group[index])
         index += 1
     return mixed
 
 
 def build_report(fetch: FetchBytes | None = None) -> dict:
-    """Return both wires. One failed source does not drop the other."""
+    """Return every wire. One failed source does not drop the others."""
     fetcher = fetch or (lambda url: get_bytes(url, timeout=12))
     errors = {}
     ewn: list[dict] = []
     sky: list[dict] = []
+    sabc: list[dict] = []
     try:
         ewn = parse_ewn_payload(json.loads(fetcher(EWN_PAYLOAD_URL).decode("utf-8")))
     except (UpstreamError, UnicodeDecodeError, ValueError, json.JSONDecodeError):
@@ -181,7 +187,11 @@ def build_report(fetch: FetchBytes | None = None) -> dict:
         sky = parse_rss(fetcher(SKY_RSS_URL), "Sky News", "International")
     except UpstreamError:
         errors["sky"] = "Sky News unavailable"
-    stories = interleave(ewn, sky)
+    try:
+        sabc = parse_rss(fetcher(SABC_RSS_URL), "SABC News", "Local")
+    except UpstreamError:
+        errors["sabc"] = "SABC News unavailable"
+    stories = interleave(ewn, sky, sabc)
     return {
         "available": bool(stories),
         "partial": bool(stories) and bool(errors),
