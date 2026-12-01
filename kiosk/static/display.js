@@ -4,6 +4,10 @@
   var NEWS_MS = 180000;
   var POST_MS = 30000;
   var ROSEBANK = { latitude: -26.146, longitude: 28.041, zoom: 12 };
+  var BOARD_WIDTH = 2160;
+  var BOARD_HEIGHT = 3840;
+  var TILE = 256;
+  var TILE_PX = 512;
 
   var lastTraffic = null;
 
@@ -24,11 +28,11 @@
 
   function fit() {
     var board = document.querySelector(".board");
-    var scale = Math.min(window.innerWidth / 1080, window.innerHeight / 1920);
+    var scale = Math.min(window.innerWidth / BOARD_WIDTH, window.innerHeight / BOARD_HEIGHT);
     if (!isFinite(scale) || scale <= 0) scale = 1;
     board.style.transform = "scale(" + scale + ")";
-    board.style.left = ((window.innerWidth - 1080 * scale) / 2) + "px";
-    board.style.top = ((window.innerHeight - 1920 * scale) / 2) + "px";
+    board.style.left = ((window.innerWidth - BOARD_WIDTH * scale) / 2) + "px";
+    board.style.top = ((window.innerHeight - BOARD_HEIGHT * scale) / 2) + "px";
     if (lastTraffic) drawMap(lastTraffic);
   }
 
@@ -67,20 +71,23 @@
     var lon = typeof center.longitude === "number" ? center.longitude : ROSEBANK.longitude;
     var zoom = payload && payload.zoom ? payload.zoom : ROSEBANK.zoom;
     var point = worldPixel(lat, lon, zoom);
-    var originX = point.x - width / 2;
-    var originY = point.y - height / 2;
-    var x0 = Math.floor(originX / 256);
-    var y0 = Math.floor(originY / 256);
-    var x1 = Math.floor((originX + width - 1) / 256);
-    var y1 = Math.floor((originY + height - 1) / 256);
+    var displayScale = TILE_PX / TILE;
+    var worldWidth = width / displayScale;
+    var worldHeight = height / displayScale;
+    var originX = point.x - worldWidth / 2;
+    var originY = point.y - worldHeight / 2;
+    var x0 = Math.floor(originX / TILE);
+    var y0 = Math.floor(originY / TILE);
+    var x1 = Math.floor((originX + worldWidth - 1) / TILE);
+    var y1 = Math.floor((originY + worldHeight - 1) / TILE);
     var colours = !!(payload && payload.colours);
     clear(map);
     var limit = Math.pow(2, zoom);
     for (var ty = y0; ty <= y1; ty++) {
       for (var tx = x0; tx <= x1; tx++) {
         if (tx < 0 || ty < 0 || tx >= limit || ty >= limit) continue;
-        var left = tx * 256 - originX;
-        var top = ty * 256 - originY;
+        var left = (tx * TILE - originX) * displayScale;
+        var top = (ty * TILE - originY) * displayScale;
         map.appendChild(tileImage("base", zoom, tx, ty, left, top));
         if (colours) map.appendChild(tileImage("flow", zoom, tx, ty, left, top));
       }
@@ -225,7 +232,7 @@
       return block;
     }
     var now = el("div", "now");
-    now.appendChild(weatherIcon(place.code, primary ? 92 : 68));
+    now.appendChild(weatherIcon(place.code, primary ? 184 : 136));
     now.appendChild(el("div", "temp", place.temperature + "°"));
     if (place.condition) now.appendChild(el("div", "condition", place.condition));
     block.appendChild(now);
@@ -253,7 +260,7 @@
     var cell = el("div", "day");
     var name = weekday(day.date) || day.label || "";
     if (name) cell.appendChild(el("span", "day-name", name));
-    cell.appendChild(weatherIcon(day.code, 36));
+    cell.appendChild(weatherIcon(day.code, 72));
     cell.appendChild(el("span", "day-high", day.high + "°"));
     if (typeof day.low === "number") cell.appendChild(el("span", "day-low", day.low + "°"));
     return cell;

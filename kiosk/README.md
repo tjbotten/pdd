@@ -1,6 +1,6 @@
 # Portrait lobby board
 
-One web page for the two Hikvision DS-D6055UN-D/S 55-inch floor stands. Both open the same URL. The page is laid out for a portrait panel at **1080×1920**.
+One web page for the two Hikvision DS-D6055UN-D/S 55-inch floor stands. Both open the same URL. The page is laid out for a portrait panel at **2160×3840**, so a 55-inch panel can show it 1:1.
 
 The screen is a 2×2 board: traffic map, weather, company events, news. A quadrant that cannot load shows a short unavailable line and leaves the others up. The display hides the pointer.
 
