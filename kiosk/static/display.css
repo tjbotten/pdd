@@ -48,7 +48,7 @@ body {
 
 .panel-traffic { grid-area: traffic; background: #0c1830; }
 .panel-weather { grid-area: weather; background: linear-gradient(180deg, #1d4e9e 0%, #14367a 100%); }
-.panel-events { grid-area: events; background: #0033A1; color: #fff; position: relative; }
+.panel-events { grid-area: events; background: linear-gradient(180deg, #1d4e9e 0%, #14367a 100%); color: #fff; }
 .panel-news { grid-area: news; background: #0c1830; }
 
 .panel h2 {
@@ -238,15 +238,7 @@ body {
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  padding: 8px 44px 216px;
-}
-
-.bank-logo {
-  position: absolute;
-  left: 44px;
-  bottom: 44px;
-  width: 600px;
-  height: auto;
+  padding: 8px 44px 36px;
 }
 
 .bullets,
