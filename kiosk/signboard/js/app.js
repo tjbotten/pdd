@@ -1,5 +1,5 @@
 /**
- * 2560×1440 multi-level parking signboard (B2–B5).
+ * 256×144 multi-level parking signboard (B2–B5).
  * Classic (non-module) script for Novastar TB40 / embedded WebViews.
  * First paint comes from index.html shell; this script upgrades counts + MQTT.
  * Avoids ES modules, optional chaining, replaceAll, structuredClone.
@@ -8,8 +8,8 @@
   "use strict";
 
   var STORAGE_KEY = "pgs-signboard-last-counts";
-  var DEFAULT_BOARD_W = 2560;
-  var DEFAULT_BOARD_H = 1440;
+  var DEFAULT_BOARD_W = 256;
+  var DEFAULT_BOARD_H = 144;
   var DEFAULT_TITLE = "Welcome to Standard Bank Baker Street";
 
   if (typeof Number.isFinite !== "function") {
@@ -43,7 +43,7 @@
     return m ? decodeURIComponent(m[1].replace(/\+/g, " ")) : null;
   }
 
-  /** Same path the Pi already uses — file targets 2560×1440; name kept for compatibility. */
+  /** Same path the Pi already uses — canvas is 256×144; config filename kept for compatibility. */
   var configUrl = queryGet("config") || "../../config/display-signboard-256.json";
   var debugEnabled = queryHas("debug");
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Demo publisher for the 2560×1440 multi-level signboard (B2–B5).
+ * Demo publisher for the 256×144 multi-level signboard (B2–B5).
  *
  * Usage:
  *   node scripts/publish-signboard-demo.mjs

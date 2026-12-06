@@ -2,9 +2,9 @@
   "displayId": "signboard-256-offline-demo",
   "siteId": "pgs-demo-offline",
   "title": "Welcome to Standard Bank Baker Street",
-  "board": "2560x1440",
-  "boardWidth": 2560,
-  "boardHeight": 1440,
+  "board": "256x144",
+  "boardWidth": 256,
+  "boardHeight": 144,
   "broker": {
     "url": "ws://127.0.0.1:19999",
     "username": null,

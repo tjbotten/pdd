@@ -1,8 +1,8 @@
-# 2560×1440 multi-level signboard
+# 256×144 multi-level signboard
 
-Advertising-style LED/LCD parking board for levels **B2–B5**. Fixed canvas **2560×1440** CSS pixels (16:9; ~10× the earlier 256×144 prototype) — not the 65" portrait Level B1 layout.
+Advertising-style LED/LCD parking board for levels **B2–B5**. Fixed canvas **256×144** CSS pixels (16:9) — not the 65" portrait Level B1 layout. The TB40 / LED player scales this logical canvas to the physical panel.
 
-Config filename `display-signboard-256.json` is kept so existing Pi `?config=` / default paths keep working; the file targets **2560×1440**. Optional `boardWidth` / `boardHeight` (or `board: "WxH"`) override the CSS defaults.
+Config filename `display-signboard-256.json` is kept so existing Pi `?config=` / default paths keep working. Optional `boardWidth` / `boardHeight` (or `board: "WxH"`) override the CSS defaults.
 
 ## Open locally
 
@@ -89,11 +89,13 @@ On the kiosk Chromium URL, after deploying this branch:
 http://<pi-host>:8080/kiosk/signboard/?cursor=1
 ```
 
-Hard-refresh so CSS/JS are not cached (`Ctrl+Shift+R`, or quit Chromium and relaunch the kiosk script). Confirm the fixed canvas is **2560×1440** (DevTools → element `.app` size, or page title `PGS Signboard 2560×1440`).
+Hard-refresh so CSS/JS are not cached (`Ctrl+Shift+R`, or quit Chromium and relaunch the kiosk script). Confirm the fixed canvas is **256×144** (DevTools → element `.app` size, or page title `PGS Signboard 256×144`).
+
+**Pi pull branch:** `cursor/tb40-signboard-compat-db75` (PR #8).
 
 ## Novastar TB40 (LED media player)
 
-The signboard page is written for embedded WebViews that may not support ES modules.
+The signboard page is written for embedded WebViews that may not support ES modules. Canvas stays **256×144**; the player scales to the LED wall.
 
 ### Exact URL to program on the TB40
 
@@ -120,6 +122,7 @@ Use **http** (not file://). Trailing path `/kiosk/signboard/` matters so relativ
 5. **MQTT failure must not blank the board** — last UI / dashes stay; amber offline dot when disconnected.
 6. **CDN independence** — mqtt.js is vendored under `kiosk/signboard/vendor/` (no unpkg). Google Fonts are optional; system fallbacks keep text readable if fonts.googleapis.com is blocked.
 7. **Debug strip** — `?debug=1` shows config URL, broker URL, and recent connect/subscribe/errors at the bottom of the board.
+8. **Canvas** — logical size is **256×144** CSS pixels; TB40/LED player handles wall scaling.
 
 ### Likely blank-screen causes (historical)
 

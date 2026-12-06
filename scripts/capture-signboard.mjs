@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * Capture 2560×1440 signboard screenshots for demo evidence.
+ * Capture 256×144 signboard screenshots for demo evidence.
  * Optional: npm install --save-dev puppeteer
+ * Tip: SIGNBOARD_DPR=2 for a 512×288 preview PNG.
  */
 import puppeteer from "puppeteer";
 import { mkdir } from "node:fs/promises";
@@ -11,9 +12,9 @@ const outDir = process.argv[2] || "/cursor/stores/self/media";
 const base =
   process.env.SIGNBOARD_URL ||
   "http://127.0.0.1:8080/kiosk/signboard/?cursor=1";
-const BOARD_W = 2560;
-const BOARD_H = 1440;
-/** Use 1× for full panel; set SIGNBOARD_DPR=2 for a 2× scaled preview PNG. */
+const BOARD_W = 256;
+const BOARD_H = 144;
+/** Use 1× for native canvas; set SIGNBOARD_DPR=2 for a 2× scaled preview PNG. */
 const DPR = Number(process.env.SIGNBOARD_DPR || 1);
 
 await mkdir(outDir, { recursive: true });
@@ -55,10 +56,10 @@ async function shot(name, url, waitMs = 2000) {
 }
 
 try {
-  await shot("signboard-2560-initial.png", base, 1500);
-  await shot("signboard-2560-live-mqtt.png", base, 4000);
+  await shot("signboard-256-initial.png", base, 1500);
+  await shot("signboard-256-live-mqtt.png", base, 4000);
   await shot(
-    "signboard-2560-offline.png",
+    "signboard-256-offline.png",
     "http://127.0.0.1:8080/kiosk/signboard/?cursor=1&config=../../config/display-signboard-256-offline-demo.json",
     3000
   );
