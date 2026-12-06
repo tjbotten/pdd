@@ -6,19 +6,68 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <title>PGS Signboard 2560×1440</title>
   <link rel="stylesheet" href="css/signboard.css" />
+  <!-- Google Fonts are optional; system fallbacks in CSS keep the board readable offline / on TB40 -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;700&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet" />
 </head>
 <body>
+  <!--
+    First paint is inlined so LED players / embedded WebViews (e.g. Novastar TB40)
+    show board chrome even if JS modules, MQTT, or config fetch fail.
+  -->
   <div id="app" class="app" aria-live="polite">
-    <div id="board-root" class="board-root"></div>
+    <div id="board-root" class="board-root">
+      <section class="board" aria-label="Multi-level parking availability">
+        <header class="board-header">
+          <h1 class="board-title">Welcome to Standard Bank Baker Street</h1>
+        </header>
+        <div class="board-grid">
+          <div class="corner" aria-hidden="true"></div>
+          <div class="col-head" data-bay="general" style="color:#39ff14">Parking</div>
+          <div class="col-head col-head-icon" data-bay="disabled" style="color:#0a2a6b" title="Handicapped">
+            <span class="col-head-glyph" aria-label="Handicapped">
+              <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                <circle cx="32" cy="14" r="5.5" fill="#0a2a6b"/>
+                <path d="M22 26h20" stroke="#0a2a6b" stroke-width="4" stroke-linecap="round"/>
+                <path d="M32 26v10l-8 16" stroke="#0a2a6b" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M32 36l10 8" stroke="#0a2a6b" stroke-width="4" stroke-linecap="round"/>
+                <path d="M20 48c2.5 6 7 9 12 9s9.5-3 12-9" stroke="#0a2a6b" stroke-width="4" stroke-linecap="round"/>
+              </svg>
+            </span>
+          </div>
+          <div class="col-head" data-bay="ev" style="color:#c44dff">EV</div>
+
+          <div class="level-label">B2</div>
+          <div class="cell" data-level="B2" data-bay="general"><span class="count" data-count-for="B2:general" style="color:#39ff14">--</span></div>
+          <div class="cell" data-level="B2" data-bay="disabled"><span class="count" data-count-for="B2:disabled" style="color:#0a2a6b">--</span></div>
+          <div class="cell" data-level="B2" data-bay="ev"><span class="count" data-count-for="B2:ev" style="color:#c44dff">--</span></div>
+
+          <div class="level-label">B3</div>
+          <div class="cell" data-level="B3" data-bay="general"><span class="count" data-count-for="B3:general" style="color:#39ff14">--</span></div>
+          <div class="cell" data-level="B3" data-bay="disabled"><span class="count" data-count-for="B3:disabled" style="color:#0a2a6b">--</span></div>
+          <div class="cell is-empty" data-level="B3" data-bay="ev" aria-hidden="true"><span class="count"></span></div>
+
+          <div class="level-label">B4</div>
+          <div class="cell" data-level="B4" data-bay="general"><span class="count" data-count-for="B4:general" style="color:#39ff14">--</span></div>
+          <div class="cell" data-level="B4" data-bay="disabled"><span class="count" data-count-for="B4:disabled" style="color:#0a2a6b">--</span></div>
+          <div class="cell is-empty" data-level="B4" data-bay="ev" aria-hidden="true"><span class="count"></span></div>
+
+          <div class="level-label">B5</div>
+          <div class="cell" data-level="B5" data-bay="general"><span class="count" data-count-for="B5:general" style="color:#39ff14">--</span></div>
+          <div class="cell" data-level="B5" data-bay="disabled"><span class="count" data-count-for="B5:disabled" style="color:#0a2a6b">--</span></div>
+          <div class="cell is-empty" data-level="B5" data-bay="ev" aria-hidden="true"><span class="count"></span></div>
+        </div>
+      </section>
+    </div>
     <div id="offline-indicator" class="offline-indicator" hidden title="Offline — showing last known counts">
       <span class="offline-dot" aria-hidden="true"></span>
     </div>
+    <div id="debug-strip" class="debug-strip" hidden aria-live="polite"></div>
   </div>
 
-  <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
-  <script type="module" src="js/app.js"></script>
+  <!-- Classic scripts only — no type=module (Novastar TB40 / embedded WebViews often blank on modules). -->
+  <script src="vendor/mqtt.min.js"></script>
+  <script src="js/app.js"></script>
 </body>
 </html>

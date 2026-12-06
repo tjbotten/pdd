@@ -90,3 +90,44 @@ http://<pi-host>:8080/kiosk/signboard/?cursor=1
 ```
 
 Hard-refresh so CSS/JS are not cached (`Ctrl+Shift+R`, or quit Chromium and relaunch the kiosk script). Confirm the fixed canvas is **2560×1440** (DevTools → element `.app` size, or page title `PGS Signboard 2560×1440`).
+
+## Novastar TB40 (LED media player)
+
+The signboard page is written for embedded WebViews that may not support ES modules.
+
+### Exact URL to program on the TB40
+
+From the interim Pi on `172.17.9.0/24` (worker `pgs-display-pi`):
+
+```
+http://<PI_IP>:8080/kiosk/signboard/?cursor=1
+```
+
+Optional on-screen diagnostics:
+
+```
+http://<PI_IP>:8080/kiosk/signboard/?cursor=1&debug=1
+```
+
+Use **http** (not file://). Trailing path `/kiosk/signboard/` matters so relative `css/`, `js/`, `vendor/`, and `../../config/` resolve.
+
+### TB40 checklist
+
+1. **First paint without JS** — HTML shell shows header + B2–B5 placeholders (`--`). If the player shows a totally blank black frame, the URL/path or HTTP reachability is wrong, not MQTT.
+2. **No ES modules** — scripts are classic (`vendor/mqtt.min.js` + `js/app.js`). Do not switch back to `type="module"`.
+3. **`broker.url` must be reachable from the TB40** — the media player opens the WebSocket itself. `ws://localhost:9001` only works on the Pi. Prefer the Pi LAN address, e.g. `ws://172.17.9.x:9001`, in [`config/display-signboard-256.json`](../config/display-signboard-256.json). Mosquitto must listen on `0.0.0.0:9001` (or the LAN iface), not loopback-only.
+4. **Config JSON** — fetched over HTTP from the same origin path (`../../config/display-signboard-256.json`). If it fails, the shell stays with dashes; open `?debug=1` to see the error strip.
+5. **MQTT failure must not blank the board** — last UI / dashes stay; amber offline dot when disconnected.
+6. **CDN independence** — mqtt.js is vendored under `kiosk/signboard/vendor/` (no unpkg). Google Fonts are optional; system fallbacks keep text readable if fonts.googleapis.com is blocked.
+7. **Debug strip** — `?debug=1` shows config URL, broker URL, and recent connect/subscribe/errors at the bottom of the board.
+
+### Likely blank-screen causes (historical)
+
+| Cause | Symptom | Mitigation in this tree |
+|-------|---------|-------------------------|
+| `type="module"` unsupported | Completely blank | Classic scripts only |
+| MQTT / WS fail before paint | Blank if render waited on connect | Shell in HTML; MQTT after paint |
+| Modern JS (`?.`, `replaceAll`, …) | Parse error → blank | ES5-ish IIFE |
+| Config fetch / CORS / wrong path | Blank or ERR only | Keep shell; `?debug=1` |
+| `broker.url` = localhost | Counts stuck / offline | Use Pi LAN IP from TB40 |
+| `file://` or wrong path | Blank / broken assets | `http://PI:8080/kiosk/signboard/` |
