@@ -26,13 +26,33 @@
     return document.createElementNS("http://www.w3.org/2000/svg", name);
   }
 
+  function viewBox() {
+    var vv = window.visualViewport;
+    if (vv && vv.width > 0 && vv.height > 0) {
+      return {
+        width: vv.width,
+        height: vv.height,
+        left: vv.offsetLeft || 0,
+        top: vv.offsetTop || 0
+      };
+    }
+    if (window.innerWidth > 0 && window.innerHeight > 0) {
+      return { width: window.innerWidth, height: window.innerHeight, left: 0, top: 0 };
+    }
+    return null;
+  }
+
   function fit() {
     var board = document.querySelector(".board");
-    var scale = Math.min(window.innerWidth / BOARD_WIDTH, window.innerHeight / BOARD_HEIGHT);
-    if (!isFinite(scale) || scale <= 0) scale = 1;
-    board.style.transform = "scale(" + scale + ")";
-    board.style.left = ((window.innerWidth - BOARD_WIDTH * scale) / 2) + "px";
-    board.style.top = ((window.innerHeight - BOARD_HEIGHT * scale) / 2) + "px";
+    if (!board) return;
+    var view = viewBox();
+    if (!view) return;
+    var scale = Math.min(view.width / BOARD_WIDTH, view.height / BOARD_HEIGHT);
+    if (!isFinite(scale) || scale <= 0) return;
+    board.style.zoom = String(scale);
+    board.style.transform = "none";
+    board.style.left = (view.left + (view.width - BOARD_WIDTH * scale) / 2) + "px";
+    board.style.top = (view.top + (view.height - BOARD_HEIGHT * scale) / 2) + "px";
     if (lastTraffic) drawMap(lastTraffic);
   }
 
@@ -325,6 +345,13 @@
 
   fit();
   window.addEventListener("resize", fit);
+  window.addEventListener("orientationchange", fit);
+  window.addEventListener("pageshow", fit);
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", fit);
+    window.visualViewport.addEventListener("scroll", fit);
+  }
+  requestAnimationFrame(fit);
   refreshTraffic();
   refreshWeather();
   refreshNews();

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import errno
 import json
+import socket
 import sqlite3
 import threading
 import time
@@ -137,8 +139,44 @@ def create_handler(app: App):
         protocol_version = "HTTP/1.0"
 
         def log_message(self, fmt: str, *args) -> None:
-            path = self.path.split("?", 1)[0]
-            print(f"{self.command} {path}", flush=True)
+            # The format string from the stdlib includes the error text. Leave it out.
+            path = getattr(self, "path", "") or ""
+            path = path.split("?", 1)[0]
+            command = getattr(self, "command", "") or "-"
+            print(f"{command} {path}", flush=True)
+
+        def handle_one_request(self) -> None:
+            # BaseHTTPRequestHandler only traps TimeoutError. Anything else used to
+            # unwind to the thread, which closes the socket with no status line.
+            # Chromium reports that as net::ERR_EMPTY_RESPONSE.
+            self._started = False
+            try:
+                super().handle_one_request()
+            except _BadRequest:
+                if not self._started:
+                    self._fail(400, b"Bad request\n")
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
+                return
+            except Exception as exc:
+                print(f"Request failed: {type(exc).__name__}", flush=True)
+                if not self._started:
+                    self._fail(500, b"Request failed\n")
+
+        def send_response(self, code, message=None) -> None:
+            self._started = True
+            super().send_response(code, message)
+
+        def _fail(self, status: int, body: bytes) -> None:
+            try:
+                self.send_response(status)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.write(body)
+            except Exception:
+                return
 
         def do_GET(self) -> None:
             path = urllib.parse.urlparse(self.path).path
@@ -200,9 +238,13 @@ def create_handler(app: App):
             return None
 
         def _form(self) -> dict[str, str]:
-            length = int(self.headers.get("Content-Length", "0") or "0")
+            raw_length = self.headers.get("Content-Length", "0") or "0"
+            try:
+                length = int(raw_length)
+            except ValueError as exc:
+                raise _BadRequest from exc
             if length < 0 or length > 8192:
-                return {}
+                raise _BadRequest
             raw = self.rfile.read(length) if length else b""
             parsed = urllib.parse.parse_qs(raw.decode("utf-8", errors="replace"), keep_blank_values=True)
             return {key: values[0] if values else "" for key, values in parsed.items()}
@@ -474,11 +516,135 @@ def _manager_html(posts: list[dict], csrf: str, notice: str, error: str) -> str:
     """
 
 
-def serve(host: str, port: int, db_path: Path | None = None) -> ThreadingHTTPServer:
+class _BadRequest(Exception):
+    """The client sent a request we will not read. The response is 400."""
+
+
+class AddressUnavailable(Exception):
+    """The listen address is not assigned on this machine."""
+
+    def __init__(self, host: str) -> None:
+        super().__init__(host)
+        self.host = host
+
+
+# How long to wait between binds while the listen address is missing, and how
+# often to check that the address is still local after the socket is open.
+ADDRESS_RETRY_SECONDS = 5.0
+ADDRESS_PROBE_SECONDS = 5.0
+# accept() errors that mean one client went away, not that the listen socket did.
+_TRANSIENT_ACCEPT = frozenset({errno.ECONNABORTED, errno.EAGAIN, errno.EWOULDBLOCK, errno.EINTR})
+
+
+def address_is_local(host: str) -> bool:
+    """True when `host` is an address this machine can bind."""
+    if host in {"0.0.0.0", "::", ""}:
+        return True
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    probe = socket.socket(family, socket.SOCK_DGRAM)
+    try:
+        probe.bind((host, 0))
+    except OSError as exc:
+        if exc.errno == errno.EADDRNOTAVAIL:
+            return False
+        raise
+    finally:
+        probe.close()
+    return True
+
+
+class KioskServer(ThreadingHTTPServer):
+    """Threaded HTTP server that notices when its listen address disappears."""
+
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(
+        self,
+        server_address,
+        RequestHandlerClass,
+        bind_and_activate: bool = True,
+        *,
+        watch_host: str,
+        probe=address_is_local,
+        probe_interval: float = ADDRESS_PROBE_SECONDS,
+    ) -> None:
+        self.watch_host = watch_host
+        self._probe = probe
+        self._probe_interval = probe_interval
+        self._last_probe = time.monotonic()
+        super().__init__(server_address, RequestHandlerClass, bind_and_activate)
+
+    def service_actions(self) -> None:
+        super().service_actions()
+        now = time.monotonic()
+        if now - self._last_probe < self._probe_interval:
+            return
+        self._last_probe = now
+        try:
+            local = self._probe(self.watch_host)
+        except Exception as exc:
+            print(f"Address check failed: {type(exc).__name__}", flush=True)
+            return
+        if not local:
+            raise AddressUnavailable(self.watch_host)
+
+    def get_request(self):
+        # socketserver ignores every OSError from accept() and keeps looping.
+        # A deleted wg0 interface makes accept() fail on every wake, and the
+        # process stays up without taking a connection. Rebind instead.
+        try:
+            return super().get_request()
+        except OSError as exc:
+            if exc.errno in _TRANSIENT_ACCEPT:
+                raise
+            try:
+                local = self._probe(self.watch_host)
+            except Exception as probe_exc:
+                print(f"Address check failed: {type(probe_exc).__name__}", flush=True)
+                local = True
+            if not local:
+                raise AddressUnavailable(self.watch_host) from exc
+            raise
+
+
+def listen(
+    host: str,
+    port: int,
+    handler,
+    *,
+    sleep=time.sleep,
+    retry_seconds: float = ADDRESS_RETRY_SECONDS,
+    server_class=KioskServer,
+    probe=address_is_local,
+    probe_interval: float = ADDRESS_PROBE_SECONDS,
+) -> KioskServer:
+    """Bind to `host`. If that address is not assigned yet, wait and try again."""
+    while True:
+        try:
+            server = server_class(
+                (host, port),
+                handler,
+                watch_host=host,
+                probe=probe,
+                probe_interval=probe_interval,
+            )
+        except OSError as exc:
+            if exc.errno != errno.EADDRNOTAVAIL:
+                raise
+            print(
+                f"Kiosk address {host}:{port} is not assigned. Retrying in {retry_seconds}s.",
+                flush=True,
+            )
+            sleep(retry_seconds)
+            continue
+        server.daemon_threads = True
+        return server
+
+
+def serve(host: str, port: int, db_path: Path | None = None) -> KioskServer:
     app = App(db_path)
-    server = ThreadingHTTPServer((host, port), create_handler(app))
-    server.daemon_threads = True
-    return server
+    return listen(host, port, create_handler(app))
 
 
 def main() -> None:
@@ -489,12 +655,24 @@ def main() -> None:
     load_dotenv()
     host = os.environ.get("KIOSK_HOST", "0.0.0.0")
     port = int(os.environ.get("PORT", "8080"))
-    httpd = serve(host, port)
-    print(f"Kiosk display http://{host}:{port}/", flush=True)
-    print(f"Announcements http://{host}:{port}/admin", flush=True)
+    httpd = None
     try:
-        httpd.serve_forever()
+        while True:
+            httpd = serve(host, port)
+            print(f"Kiosk display http://{host}:{port}/", flush=True)
+            print(f"Announcements http://{host}:{port}/admin", flush=True)
+            try:
+                httpd.serve_forever()
+            except AddressUnavailable:
+                print(f"Kiosk address {host} is no longer assigned. Waiting for it.", flush=True)
+                httpd.server_close()
+                httpd = None
+                continue
+            httpd.server_close()
+            httpd = None
+            return
     except KeyboardInterrupt:
         print("Stopping", flush=True)
     finally:
-        httpd.server_close()
+        if httpd is not None:
+            httpd.server_close()

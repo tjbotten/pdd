@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
+import errno
+import gc
 import http.client
 import http.cookiejar
+import io
 import json
 import os
 import re
+import socket
 import tempfile
 import threading
 import unittest
 import urllib.parse
 import urllib.request
+from contextlib import redirect_stdout
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import sys
@@ -20,10 +26,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from signboard import news, store, traffic, weather
 from signboard.config import TRAFFIC_GRACE_SECONDS, TRAFFIC_TTL_SECONDS
-from signboard.http_util import UpstreamError
-from signboard.server import serve
+from signboard.http_util import UpstreamError, get_bytes
+from signboard.server import (
+    AddressUnavailable,
+    KioskServer,
+    address_is_local,
+    listen,
+    serve,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _fd_count() -> int:
+    return len(os.listdir("/proc/self/fd"))
 
 
 class TrafficTests(unittest.TestCase):
@@ -306,6 +322,21 @@ class StoreTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 store.add_post(path, "x" * 181)
 
+    def test_repeated_reads_do_not_leak_descriptors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "announcements.db"
+            store.add_post(path, "Lobby closes at 18:00")
+            gc.collect()
+            gc.disable()
+            try:
+                before = _fd_count()
+                for _ in range(50):
+                    self.assertEqual(len(store.list_posts(path)), 1)
+                after = _fd_count()
+            finally:
+                gc.enable()
+            self.assertLessEqual(after, before + 2)
+
 
 class ServerTests(unittest.TestCase):
     def setUp(self):
@@ -359,6 +390,13 @@ class ServerTests(unittest.TestCase):
         self.assertIn('grid-template-areas:', css)
         self.assertIn('"traffic weather"', css)
         self.assertIn('"events news"', css)
+        self.assertIn("width: 2160px;", css)
+        self.assertIn("height: 3840px;", css)
+        self.assertIn("zoom: min(100vw / 2160px, 100vh / 3840px);", css)
+        self.assertIn("var BOARD_WIDTH = 2160;", js)
+        self.assertIn("var BOARD_HEIGHT = 3840;", js)
+        self.assertIn("visualViewport", js)
+        self.assertIn("style.zoom", js)
         self.assertNotIn("innerHTML", js)
 
     def test_traffic_endpoint_stays_empty_without_a_key(self):
@@ -439,6 +477,252 @@ class ServerTests(unittest.TestCase):
         connection.close()
         status, _body = self._open("/static/display.js")
         self.assertEqual(status, 200)
+
+    def test_bad_content_length_gets_a_response_and_the_server_stays_up(self):
+        captured = io.StringIO()
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        with redirect_stdout(captured):
+            connection.request(
+                "POST",
+                "/admin/login",
+                body=b"password=correct-horse",
+                headers={
+                    "Content-Length": "nope",
+                    "Content-Type": "application/x-www-form-urlencoded",
+                },
+            )
+            response = connection.getresponse()
+            body = response.read()
+        self.assertEqual(response.status, 400)
+        self.assertEqual(body, b"Bad request\n")
+        connection.close()
+        logged = captured.getvalue()
+        self.assertNotIn("correct-horse", logged)
+        self.assertNotIn("nope", logged)
+        status, _html = self._open("/")
+        self.assertEqual(status, 200)
+
+    def test_handler_exception_gets_a_response_and_the_next_request_works(self):
+        handler = self.httpd.RequestHandlerClass
+        original = handler.do_GET
+
+        def do_GET(request):
+            path = urllib.parse.urlparse(request.path).path
+            if path == "/boom":
+                raise RuntimeError("handler blew up")
+            return original(request)
+
+        handler.do_GET = do_GET
+        captured = io.StringIO()
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        with redirect_stdout(captured):
+            connection.request("GET", "/boom")
+            response = connection.getresponse()
+            body = response.read()
+        self.assertEqual(response.status, 500)
+        self.assertEqual(body, b"Request failed\n")
+        connection.close()
+        logged = captured.getvalue()
+        self.assertIn("Request failed: RuntimeError", logged)
+        self.assertNotIn("handler blew up", logged)
+        status, _html = self._open("/")
+        self.assertEqual(status, 200)
+
+    def test_many_requests_do_not_grow_file_descriptors(self):
+        self._open("/")
+        self._open("/api/announcements")
+        self._open("/api/traffic")
+        gc.collect()
+        gc.disable()
+        try:
+            before = _fd_count()
+            for _ in range(40):
+                for path in ("/", "/api/announcements", "/api/traffic"):
+                    status, _body = self._open(path)
+                    self.assertEqual(status, 200)
+            after = _fd_count()
+        finally:
+            gc.enable()
+        # A leaked SQLite connection or client socket would add one descriptor
+        # per request. A handful of idle thread sockets is the slack.
+        self.assertLessEqual(after, before + 4)
+
+
+class BindRetryTests(unittest.TestCase):
+    def test_unassigned_address_is_not_local(self):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            with self.assertRaises(OSError) as caught:
+                sock.bind(("192.0.2.1", 0))
+        finally:
+            sock.close()
+        self.assertEqual(caught.exception.errno, errno.EADDRNOTAVAIL)
+        self.assertFalse(address_is_local("192.0.2.1"))
+        self.assertTrue(address_is_local("127.0.0.1"))
+        self.assertTrue(address_is_local("0.0.0.0"))
+
+    def test_bind_retries_when_the_address_is_missing_then_serves(self):
+        calls = {"n": 0}
+
+        class MissingThenLocal(KioskServer):
+            def __init__(self, address, handler, **kwargs):
+                calls["n"] += 1
+                chosen = ("192.0.2.1", 0) if calls["n"] == 1 else ("127.0.0.1", 0)
+                super().__init__(chosen, handler, **kwargs)
+
+        slept = []
+        server = listen(
+            "192.0.2.1",
+            8080,
+            BaseHTTPRequestHandler,
+            sleep=slept.append,
+            retry_seconds=1.5,
+            server_class=MissingThenLocal,
+        )
+        self.addCleanup(server.server_close)
+        self.assertEqual(calls["n"], 2)
+        self.assertEqual(slept, [1.5])
+        self.assertEqual(server.watch_host, "192.0.2.1")
+
+    def test_bind_does_not_retry_when_the_port_is_taken(self):
+        holder = KioskServer(
+            ("127.0.0.1", 0),
+            BaseHTTPRequestHandler,
+            watch_host="127.0.0.1",
+        )
+        self.addCleanup(holder.server_close)
+        port = holder.server_address[1]
+
+        def fail_sleep(_seconds):
+            raise AssertionError("retried a bind that was not a missing address")
+
+        with self.assertRaises(OSError) as caught:
+            listen("127.0.0.1", port, BaseHTTPRequestHandler, sleep=fail_sleep)
+        self.assertEqual(caught.exception.errno, errno.EADDRINUSE)
+
+    def _failing_socket(self, server, error):
+        server.socket.close()
+
+        class FakeSocket:
+            def accept(self):
+                raise OSError(error, "accept failed")
+
+            def close(self):
+                return None
+
+        server.socket = FakeSocket()
+
+    def test_accept_error_rebinds_only_when_the_address_is_gone(self):
+        gone = KioskServer(
+            ("127.0.0.1", 0),
+            BaseHTTPRequestHandler,
+            watch_host="10.10.0.1",
+            probe=lambda _host: False,
+        )
+        self.addCleanup(gone.server_close)
+        self._failing_socket(gone, errno.EINVAL)
+        with self.assertRaises(AddressUnavailable) as lost:
+            gone.get_request()
+        self.assertEqual(lost.exception.host, "10.10.0.1")
+
+        aborted = KioskServer(
+            ("127.0.0.1", 0),
+            BaseHTTPRequestHandler,
+            watch_host="10.10.0.1",
+            probe=lambda _host: False,
+        )
+        self.addCleanup(aborted.server_close)
+        self._failing_socket(aborted, errno.ECONNABORTED)
+        with self.assertRaises(OSError) as client:
+            aborted.get_request()
+        self.assertEqual(client.exception.errno, errno.ECONNABORTED)
+
+        still_here = KioskServer(
+            ("127.0.0.1", 0),
+            BaseHTTPRequestHandler,
+            watch_host="127.0.0.1",
+            probe=lambda _host: True,
+        )
+        self.addCleanup(still_here.server_close)
+        self._failing_socket(still_here, errno.EINVAL)
+        with self.assertRaises(OSError) as kept:
+            still_here.get_request()
+        self.assertEqual(kept.exception.errno, errno.EINVAL)
+
+    def test_accept_loop_stops_when_the_address_disappears(self):
+        server = KioskServer(
+            ("127.0.0.1", 0),
+            BaseHTTPRequestHandler,
+            watch_host="10.10.0.1",
+            probe=lambda _host: False,
+            probe_interval=0,
+        )
+        self.addCleanup(server.server_close)
+        box = {}
+
+        def run():
+            try:
+                server.serve_forever(poll_interval=0.05)
+            except AddressUnavailable as exc:
+                box["lost"] = exc.host
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        thread.join(3)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(box.get("lost"), "10.10.0.1")
+
+    def test_systemd_unit_restarts_after_wireguard(self):
+        text = (ROOT / "kiosk.service").read_text(encoding="utf-8")
+        self.assertIn("Restart=always", text)
+        self.assertIsNotNone(re.search(r"(?m)^RestartSec=\d+\s*$", text))
+        self.assertIn("wg-quick@wg0.service", text)
+        self.assertIn("WorkingDirectory=/opt/pdd/kiosk", text)
+        self.assertIn("EnvironmentFile=/etc/kiosk/kiosk.env", text)
+        self.assertIn("python3 app.py", text)
+        self.assertIn("StartLimitIntervalSec=0", text)
+
+
+class UpstreamSocketTests(unittest.TestCase):
+    def test_fetches_close_sockets_on_success_and_http_errors(self):
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.0"
+
+            def log_message(self, fmt, *args):
+                return
+
+            def do_GET(self):
+                code = 503 if self.path.startswith("/err") else 200
+                body = b"x"
+                self.send_response(code)
+                self.send_header("Content-Length", "1")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.write(body)
+
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        port = httpd.server_address[1]
+        try:
+            get_bytes(f"http://127.0.0.1:{port}/err")
+        except UpstreamError:
+            pass
+        self.assertEqual(get_bytes(f"http://127.0.0.1:{port}/ok"), b"x")
+        gc.collect()
+        gc.disable()
+        try:
+            before = _fd_count()
+            for _ in range(40):
+                with self.assertRaises(UpstreamError):
+                    get_bytes(f"http://127.0.0.1:{port}/err")
+                self.assertEqual(get_bytes(f"http://127.0.0.1:{port}/ok"), b"x")
+            after = _fd_count()
+        finally:
+            gc.enable()
+        self.assertLessEqual(after, before + 4)
 
 
 class LiveFeedTests(unittest.TestCase):
