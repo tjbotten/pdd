@@ -20,6 +20,12 @@ Then open (hard-refresh after pull: Ctrl+Shift+R / Cmd+Shift+R):
 http://localhost:8080/kiosk/signboard/?cursor=1
 ```
 
+**Static TB40 flicker test** (HTML+CSS only — no JS, no MQTT):
+
+```
+http://<PI_IP>:8080/kiosk/signboard/static.html
+```
+
 Default config: [`config/display-signboard-256.json`](../config/display-signboard-256.json).
 
 Override broker / site with a custom config:

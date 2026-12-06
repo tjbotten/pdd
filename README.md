@@ -52,7 +52,7 @@ npm run publish:signboard
 
 Point `broker.url` in [`config/display-signboard-256.json`](config/display-signboard-256.json) at Mosquitto WebSockets, e.g. `ws://192.168.1.10:9001`. (Filename kept for Pi default path; canvas is 256×144.)
 
-**Novastar TB40:** use `http://<PI_IP>:8080/kiosk/signboard/?cursor=1` (add `&debug=1` for an on-screen log). Classic scripts + first-paint shell; digits coalesce to **30s** (`uiUpdateIntervalMs`). `broker.url` must be reachable **from the TB40** (e.g. `ws://172.17.9.x:9001`), not `localhost`. Stop any 2.5s `publish-signboard-demo` loop on the Pi. See [docs/signboard-256.md](docs/signboard-256.md#novastar-tb40-led-media-player).
+**Novastar TB40:** use `http://<PI_IP>:8080/kiosk/signboard/?cursor=1` (add `&debug=1` for an on-screen log). Classic scripts + first-paint shell; digits coalesce to **30s** (`uiUpdateIntervalMs`). `broker.url` must be reachable **from the TB40** (e.g. `ws://172.17.9.x:9001`), not `localhost`. Stop any 2.5s `publish-signboard-demo` loop on the Pi. **Static flicker test (no MQTT/JS):** `http://<PI_IP>:8080/kiosk/signboard/static.html`. See [docs/signboard-256.md](docs/signboard-256.md#novastar-tb40-led-media-player).
 
 ## Docs
 

@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=256, height=144, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <title>PGS Signboard 256×144 (static)</title>
+  <!-- HTML+CSS only — no JS, no MQTT. For TB40 blank/flicker isolation. -->
+  <link rel="stylesheet" href="css/signboard.css" />
+</head>
+<body>
+  <div class="app" aria-label="Static signboard test">
+    <div class="board-root">
+      <section class="board" aria-label="Multi-level parking availability (static)">
+        <header class="board-header">
+          <h1 class="board-title">Welcome to Standard Bank Baker Street</h1>
+        </header>
+        <div class="board-grid">
+          <div class="corner" aria-hidden="true"></div>
+          <div class="col-head" data-bay="general" style="color:#39ff14">Parking</div>
+          <div class="col-head col-head-icon" data-bay="disabled" style="color:#0a2a6b" title="Handicapped">
+            <span class="col-head-glyph" aria-label="Handicapped">
+              <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                <circle cx="32" cy="14" r="5.5" fill="#0a2a6b"/>
+                <path d="M22 26h20" stroke="#0a2a6b" stroke-width="4" stroke-linecap="round"/>
+                <path d="M32 26v10l-8 16" stroke="#0a2a6b" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M32 36l10 8" stroke="#0a2a6b" stroke-width="4" stroke-linecap="round"/>
+                <path d="M20 48c2.5 6 7 9 12 9s9.5-3 12-9" stroke="#0a2a6b" stroke-width="4" stroke-linecap="round"/>
+              </svg>
+            </span>
+          </div>
+          <div class="col-head" data-bay="ev" style="color:#c44dff">EV</div>
+
+          <div class="level-label">B2</div>
+          <div class="cell" data-level="B2" data-bay="general"><span class="count" style="color:#39ff14">042</span></div>
+          <div class="cell" data-level="B2" data-bay="disabled"><span class="count" style="color:#0a2a6b">03</span></div>
+          <div class="cell" data-level="B2" data-bay="ev"><span class="count" style="color:#c44dff">02</span></div>
+
+          <div class="level-label">B3</div>
+          <div class="cell" data-level="B3" data-bay="general"><span class="count" style="color:#39ff14">088</span></div>
+          <div class="cell" data-level="B3" data-bay="disabled"><span class="count" style="color:#0a2a6b">05</span></div>
+          <div class="cell is-empty" data-level="B3" data-bay="ev" aria-hidden="true"><span class="count"></span></div>
+
+          <div class="level-label">B4</div>
+          <div class="cell" data-level="B4" data-bay="general"><span class="count" style="color:#39ff14">112</span></div>
+          <div class="cell" data-level="B4" data-bay="disabled"><span class="count" style="color:#0a2a6b">04</span></div>
+          <div class="cell is-empty" data-level="B4" data-bay="ev" aria-hidden="true"><span class="count"></span></div>
+
+          <div class="level-label">B5</div>
+          <div class="cell" data-level="B5" data-bay="general"><span class="count" style="color:#39ff14">067</span></div>
+          <div class="cell" data-level="B5" data-bay="disabled"><span class="count" style="color:#0a2a6b">06</span></div>
+          <div class="cell is-empty" data-level="B5" data-bay="ev" aria-hidden="true"><span class="count"></span></div>
+        </div>
+      </section>
+    </div>
+  </div>
+</body>
+</html>
