@@ -194,18 +194,21 @@ body.debug-cursor {
   }
 }
 
-.offline-indicator {
+.offline-indicator,
+.offline-indicator[hidden] {
   position: absolute;
   top: 3px;
   right: 4px;
-  display: inline-flex;
+  display: inline-flex; /* override UA [hidden]{display:none} — never unmount chrome */
   align-items: center;
   z-index: 10;
   pointer-events: none;
+  /* visibility only — avoid display:none / opacity animations that blank TB40 */
+  visibility: hidden;
 }
 
-.offline-indicator[hidden] {
-  display: none;
+.offline-indicator.is-visible {
+  visibility: visible;
 }
 
 .offline-dot {
@@ -214,17 +217,6 @@ body.debug-cursor {
   border-radius: 50%;
   background: var(--offline);
   box-shadow: 0 0 6px var(--offline);
-  animation: pulse 1.6s ease-in-out infinite;
-}
-
-@keyframes pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.35;
-  }
 }
 
 .debug-strip {

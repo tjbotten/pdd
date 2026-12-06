@@ -33,7 +33,18 @@ Publish sample counts for B2–B5:
 ```bash
 node scripts/publish-signboard-demo.mjs
 # once: node scripts/publish-signboard-demo.mjs --once
+# stress (NOT for TB40 ops): node scripts/publish-signboard-demo.mjs --interval 2500
 ```
+
+### Pi ops: publish interval vs display paint
+
+| Piece | Default | Notes |
+|-------|---------|-------|
+| `publish-signboard-demo.mjs` | **30000 ms** | Older builds used **2500 ms**. If a 2.5s loop is still running on the Pi (`--interval 2500` or an old script), digits will look “irregular” unless the client coalesces. |
+| Display client UI paint | **30000 ms** | `uiUpdateIntervalMs` in config, or `?uiInterval=30000`. MQTT may arrive faster; the board **coalesces** and paints digits at most every 30s (immediate once on first connect). |
+| MQTT reconnect | 15s | Client backs off; retained floods no longer remount the board. |
+
+**Never leave a 2.5s demo publisher aimed at production TB40** unless you are stress-testing — stop it (`Ctrl+C`) or use the 30s default.
 
 ## Point at Mosquitto WebSockets
 
@@ -119,7 +130,8 @@ Use **http** (not file://). Trailing path `/kiosk/signboard/` matters so relativ
 2. **No ES modules** — scripts are classic (`vendor/mqtt.min.js` + `js/app.js`). Do not switch back to `type="module"`.
 3. **`broker.url` must be reachable from the TB40** — the media player opens the WebSocket itself. `ws://localhost:9001` only works on the Pi. Prefer the Pi LAN address, e.g. `ws://172.17.9.x:9001`, in [`config/display-signboard-256.json`](../config/display-signboard-256.json). Mosquitto must listen on `0.0.0.0:9001` (or the LAN iface), not loopback-only.
 4. **Config JSON** — fetched over HTTP from the same origin path (`../../config/display-signboard-256.json`). If it fails, the shell stays with dashes; open `?debug=1` to see the error strip.
-5. **MQTT failure must not blank the board** — last UI / dashes stay; amber offline dot when disconnected.
+5. **MQTT failure must not blank the board** — last UI / dashes stay; amber offline dot only after ~8s disconnect (no pulse / display:none).
+5b. **UI paint coalesce** — digits refresh at most every **30000 ms** (`uiUpdateIntervalMs` / `?uiInterval=`), even if a demo publisher fires every 2.5s.
 6. **CDN independence** — mqtt.js is vendored under `kiosk/signboard/vendor/` (no unpkg). Google Fonts are optional; system fallbacks keep text readable if fonts.googleapis.com is blocked.
 7. **Debug strip** — `?debug=1` shows config URL, broker URL, and recent connect/subscribe/errors at the bottom of the board.
 8. **Canvas** — logical size is **256×144** CSS pixels; TB40/LED player handles wall scaling.

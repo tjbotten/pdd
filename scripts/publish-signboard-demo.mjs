@@ -14,7 +14,9 @@ const args = parseArgs(process.argv.slice(2));
 const url = args.url || process.env.MQTT_URL || "mqtt://localhost:1883";
 const siteId = args.site || "pgs-demo";
 const once = Boolean(args.once);
-const intervalMs = Number(args.interval || 2500);
+// Default 30s to match the display client's UI coalesce. Rapid fire (e.g. 2500)
+// still works for stress tests — the TB40 page ignores paint more often than uiUpdateIntervalMs.
+const intervalMs = Number(args.interval || 30000);
 
 const levels = [
   {

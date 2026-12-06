@@ -11,6 +11,9 @@
   var DEFAULT_BOARD_W = 256;
   var DEFAULT_BOARD_H = 144;
   var DEFAULT_TITLE = "Welcome to Standard Bank Baker Street";
+  /** Digits on screen refresh at most this often (MQTT may arrive faster). */
+  var DEFAULT_UI_MIN_INTERVAL_MS = 30000;
+  var OFFLINE_GRACE_MS = 8000;
 
   if (typeof Number.isFinite !== "function") {
     Number.isFinite = function (n) {
@@ -46,6 +49,7 @@
   /** Same path the Pi already uses — canvas is 256×144; config filename kept for compatibility. */
   var configUrl = queryGet("config") || "../../config/display-signboard-256.json";
   var debugEnabled = queryHas("debug");
+  var uiMinIntervalMs = parseUiInterval(queryGet("uiInterval"));
 
   if (queryHas("cursor")) {
     document.body.classList.add("debug-cursor");
@@ -68,6 +72,29 @@
   var persistTimer = null;
   var lastMqttOnline = null;
   var boardHydrated = false;
+  var lastUiPaintAt = 0;
+  var uiPaintTimer = null;
+  var uiPaintPending = false;
+  /** First MQTT-driven paint after connect bypasses the 30s cap once. */
+  var mqttFirstPaintPending = true;
+  var offlineTimer = null;
+  var offlineVisible = false;
+
+  function parseUiInterval(raw) {
+    var n = Number(raw);
+    if (!Number.isFinite(n) || n < 0) return DEFAULT_UI_MIN_INTERVAL_MS;
+    return Math.floor(n);
+  }
+
+  function resolveUiInterval(cfg) {
+    if (queryGet("uiInterval") != null && queryGet("uiInterval") !== "") {
+      return uiMinIntervalMs;
+    }
+    var fromCfg = cfg && cfg.uiUpdateIntervalMs;
+    var n = Number(fromCfg);
+    if (Number.isFinite(n) && n >= 0) return Math.floor(n);
+    return DEFAULT_UI_MIN_INTERVAL_MS;
+  }
 
   function debugLog(msg, level) {
     var line = String(msg || "");
@@ -247,8 +274,9 @@
     var options = {
       clientId: clientId,
       clean: true,
-      reconnectPeriod: 3000,
-      connectTimeout: 8000,
+      // Slow reconnect — 3s + retained floods looked like irregular blanking on TB40.
+      reconnectPeriod: 15000,
+      connectTimeout: 10000,
       protocolVersion: 4,
     };
 
@@ -260,22 +288,27 @@
     var client = mqtt.connect(brokerUrl, options);
     var intentionalClose = false;
 
-    client.on("connect", function () {
+    client.on("connect", function (connack) {
+      var isSessionPresent = connack && connack.sessionPresent;
       if (lastMqttOnline !== true) {
         debugLog("MQTT connected " + brokerUrl);
         lastMqttOnline = true;
       }
+      // Allow one immediate digit paint after (re)connect, then 30s coalesce.
+      mqttFirstPaintPending = true;
       if (handlers.onStatus) handlers.onStatus(true);
       var list = resolveSubscribeTopics(cfg);
       for (var i = 0; i < list.length; i++) {
         (function (topic) {
-          client.subscribe(topic, { qos: 1 }, function (err) {
+          client.subscribe(topic, { qos: 0 }, function (err) {
             if (err) {
               debugLog("Subscribe failed " + topic + ": " + err, "warn");
             }
-            // Success: stay quiet — reconnect storms would thrash the debug strip.
           });
         })(list[i]);
+      }
+      if (isSessionPresent) {
+        /* retained may still arrive; coalesce handles storms */
       }
     });
 
@@ -446,9 +479,31 @@
     }, 750);
   }
 
+  function showOfflineDot(show) {
+    if (!offlineEl) return;
+    // Class + visibility only — never display:none / opacity pulse on TB40.
+    offlineEl.removeAttribute("hidden");
+    if (show) offlineEl.classList.add("is-visible");
+    else offlineEl.classList.remove("is-visible");
+    offlineVisible = !!show;
+  }
+
   function setOffline(isOffline) {
     if (!offlineEl) return;
-    offlineEl.hidden = !isOffline;
+    if (!isOffline) {
+      if (offlineTimer) {
+        window.clearTimeout(offlineTimer);
+        offlineTimer = null;
+      }
+      if (offlineVisible) showOfflineDot(false);
+      return;
+    }
+    // Grace period — brief reconnect flaps must not flash the indicator.
+    if (offlineTimer || offlineVisible) return;
+    offlineTimer = window.setTimeout(function () {
+      offlineTimer = null;
+      showOfflineDot(true);
+    }, OFFLINE_GRACE_MS);
   }
 
   function handleMessage(topic, data) {
@@ -467,9 +522,12 @@
     applyAvailability(levelId, data);
   }
 
+  /**
+   * Merge telemetry into memory only. Screen digits update via requestUiPaint
+   * (≤1 paint / uiMinIntervalMs after the first connect flush).
+   */
   function applyAvailability(levelId, data) {
     if (!data || typeof data !== "object" || Array.isArray(data)) {
-      debugLog("Ignoring non-object availability payload", "warn");
       return;
     }
 
@@ -487,7 +545,7 @@
     var pk = Object.keys(prev);
     for (var a = 0; a < pk.length; a++) next[pk[a]] = prev[pk[a]];
 
-    var changed = {};
+    var changed = false;
     var bayTypes = config.bayTypes || [];
     for (var b = 0; b < bayTypes.length; b++) {
       var bay = bayTypes[b];
@@ -497,9 +555,11 @@
       var value = Math.max(0, Math.floor(n));
       if (next[bay.id] !== value) {
         next[bay.id] = value;
-        changed[bay.id] = true;
+        changed = true;
       }
     }
+
+    if (!changed) return;
 
     var updated = {};
     var existingLevels = Object.keys(countsByLevel);
@@ -509,9 +569,42 @@
     updated[levelId] = next;
     countsByLevel = updated;
     persistCounts(config, countsByLevel);
+    requestUiPaint("mqtt");
+  }
 
-    if (Object.keys(changed).length) {
-      updateLevelCounts(levelId, next, changed);
+  function requestUiPaint(reason) {
+    uiPaintPending = true;
+    if (mqttFirstPaintPending && reason === "mqtt") {
+      mqttFirstPaintPending = false;
+      flushUiPaint("first-connect");
+      return;
+    }
+    var now = Date.now();
+    var elapsed = now - lastUiPaintAt;
+    if (lastUiPaintAt === 0 || elapsed >= uiMinIntervalMs) {
+      flushUiPaint(reason || "interval");
+      return;
+    }
+    if (!uiPaintTimer) {
+      var wait = uiMinIntervalMs - elapsed;
+      uiPaintTimer = window.setTimeout(function () {
+        uiPaintTimer = null;
+        flushUiPaint("coalesced");
+      }, wait);
+    }
+  }
+
+  function flushUiPaint(reason) {
+    if (uiPaintTimer) {
+      window.clearTimeout(uiPaintTimer);
+      uiPaintTimer = null;
+    }
+    if (!uiPaintPending && reason !== "hydrate") return;
+    uiPaintPending = false;
+    lastUiPaintAt = Date.now();
+    paintAllCounts();
+    if (debugEnabled && reason && reason !== "hydrate") {
+      debugLog("UI paint (" + reason + ") interval=" + uiMinIntervalMs + "ms");
     }
   }
 
@@ -525,37 +618,6 @@
 
   function levelShowsEv(level) {
     return !!(level && level.showEv);
-  }
-
-  function renderColHead(bay) {
-    var title = escapeAttr(bay.hint || bay.label || bay.id);
-    var color = bay.color || "currentColor";
-    if (bay.icon) {
-      return (
-        '<div class="col-head col-head-icon" data-bay="' +
-        escapeAttr(bay.id) +
-        '" title="' +
-        title +
-        '" style="color:' +
-        escapeAttr(color) +
-        '"><span class="col-head-glyph" aria-label="' +
-        escapeAttr(bay.label || bay.id) +
-        '">' +
-        iconSvg(bay.icon, color) +
-        "</span></div>"
-      );
-    }
-    return (
-      '<div class="col-head" data-bay="' +
-      escapeAttr(bay.id) +
-      '" title="' +
-      title +
-      '" style="color:' +
-      escapeAttr(color) +
-      '">' +
-      escapeHtml(bay.label) +
-      "</div>"
-    );
   }
 
   function countKey(levelId, bayId) {
@@ -601,89 +663,30 @@
   }
 
   /**
-   * Prefer patching the HTML first-paint shell in place.
-   * Full innerHTML rebuild is a last resort (missing structure only) — never on MQTT.
+   * Patch the HTML first-paint shell in place. Never clears innerHTML / remounts —
+   * a missing node is skipped (chrome stays visible).
    */
   function hydrateBoard() {
     if (!boardRoot || !config) return;
 
-    if (boardStructureOk(config)) {
-      var titleEl = boardRoot.querySelector(".board-title");
-      if (titleEl) {
-        titleEl.textContent = config.title || DEFAULT_TITLE;
-      }
-      cacheCountEls();
-      paintAllCounts();
-      boardHydrated = true;
-      return;
+    if (!boardStructureOk(config)) {
+      debugLog(
+        "Shell structure incomplete vs config — keeping existing chrome; digits may be partial",
+        "warn"
+      );
     }
 
-    rebuildBoardDomOnce();
+    var titleEl = boardRoot.querySelector(".board-title");
+    if (titleEl) {
+      var nextTitle = config.title || DEFAULT_TITLE;
+      if (titleEl.textContent !== nextTitle) {
+        titleEl.textContent = nextTitle;
+      }
+    }
     cacheCountEls();
-    paintAllCounts();
+    uiPaintPending = true;
+    flushUiPaint("hydrate");
     boardHydrated = true;
-  }
-
-  function rebuildBoardDomOnce() {
-    if (!boardRoot || !config) return;
-
-    var levels = config.levels || [];
-    var bayTypes = config.bayTypes || [];
-    var title = escapeHtml(config.title || DEFAULT_TITLE);
-    var heads = "";
-    for (var h = 0; h < bayTypes.length; h++) {
-      heads += renderColHead(bayTypes[h]);
-    }
-
-    var rows = "";
-    for (var i = 0; i < levels.length; i++) {
-      var level = levels[i];
-      var levelCounts = countsByLevel[level.id] || {};
-      rows +=
-        '<div class="level-label">' +
-        escapeHtml(level.label || level.id) +
-        "</div>";
-      for (var j = 0; j < bayTypes.length; j++) {
-        var bay = bayTypes[j];
-        var show = bay.id !== "ev" || levelShowsEv(level);
-        if (!show) {
-          rows +=
-            '<div class="cell is-empty" data-level="' +
-            escapeAttr(level.id) +
-            '" data-bay="' +
-            escapeAttr(bay.id) +
-            '" aria-hidden="true"><span class="count"></span></div>';
-        } else {
-          rows +=
-            '<div class="cell" data-level="' +
-            escapeAttr(level.id) +
-            '" data-bay="' +
-            escapeAttr(bay.id) +
-            '"><span class="count" data-count-for="' +
-            escapeAttr(level.id) +
-            ":" +
-            escapeAttr(bay.id) +
-            '" style="color:' +
-            escapeAttr(bay.color) +
-            '">' +
-            padCount(levelCounts[bay.id], bay.pad) +
-            "</span></div>";
-        }
-      }
-    }
-
-    boardRoot.innerHTML =
-      '<section class="board" aria-label="Multi-level parking availability">' +
-      '<header class="board-header">' +
-      '<h1 class="board-title">' +
-      title +
-      "</h1>" +
-      "</header>" +
-      '<div class="board-grid">' +
-      '<div class="corner" aria-hidden="true"></div>' +
-      heads +
-      rows +
-      "</div></section>";
   }
 
   function paintAllCounts() {
@@ -691,17 +694,16 @@
     var levels = config.levels || [];
     for (var i = 0; i < levels.length; i++) {
       var levelId = levels[i].id;
-      updateLevelCounts(levelId, countsByLevel[levelId] || {}, null);
+      updateLevelCounts(levelId, countsByLevel[levelId] || {});
     }
   }
 
   /** Update digit text only — never touch chrome / headers / icons. */
-  function updateLevelCounts(levelId, levelCounts, changedIds) {
+  function updateLevelCounts(levelId, levelCounts) {
     if (!config) return;
     var bayTypes = config.bayTypes || [];
     for (var i = 0; i < bayTypes.length; i++) {
       var bay = bayTypes[i];
-      if (changedIds && !changedIds[bay.id]) continue;
       var key = countKey(levelId, bay.id);
       var el = countEls[key];
       if (!el && boardRoot) {
@@ -711,9 +713,10 @@
         if (el) countEls[key] = el;
       }
       if (!el) continue;
+      if (!Object.prototype.hasOwnProperty.call(levelCounts, bay.id)) continue;
       var next = padCount(levelCounts[bay.id], bay.pad);
       if (el.textContent === next) continue;
-      // textContent only — no class toggles, no forced reflow, no scale flash
+      // textContent only — no class toggles, no forced reflow, no scale/opacity
       el.textContent = next;
     }
   }
@@ -738,6 +741,7 @@
   }
 
   function startMqttSafely() {
+    // Do not blank/hide the board while connecting — only arm offline grace.
     setOffline(true);
     try {
       mqttHandle = connectMqtt(config, {
@@ -760,6 +764,7 @@
     return loadConfig(configUrl)
       .then(function (cfg) {
         config = cfg;
+        uiMinIntervalMs = resolveUiInterval(config);
         applyBoardSize(config);
         countsByLevel = loadLastCounts(config);
         hydrateBoard();
@@ -768,6 +773,9 @@
             ((config.levels && config.levels.length) || 0) +
             " · broker=" +
             ((config.broker && config.broker.url) || "(missing)") +
+            " · uiInterval=" +
+            uiMinIntervalMs +
+            "ms" +
             (boardHydrated ? " · hydrated in place" : "")
         );
         startMqttSafely();
@@ -776,7 +784,7 @@
         var msg = err && err.message ? err.message : String(err);
         debugLog("Config failed: " + msg + " — keeping HTML shell", "error");
         setOffline(true);
-        // Keep the inlined first-paint shell (dashes) visible.
+        // Keep the inlined first-paint shell (dashes) visible — never clear it.
       });
   }
 
@@ -793,6 +801,13 @@
     },
     getDebugLog: function () {
       return debugLines.slice();
+    },
+    getUiIntervalMs: function () {
+      return uiMinIntervalMs;
+    },
+    forcePaint: function () {
+      uiPaintPending = true;
+      flushUiPaint("force");
     },
   };
 

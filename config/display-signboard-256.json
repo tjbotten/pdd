@@ -5,6 +5,7 @@
   "board": "256x144",
   "boardWidth": 256,
   "boardHeight": 144,
+  "uiUpdateIntervalMs": 30000,
   "broker": {
     "url": "ws://localhost:9001",
     "_comment_broker_url": "TB40/LED players: replace localhost with the Pi LAN IP reachable FROM the player, e.g. ws://172.17.9.x:9001",
