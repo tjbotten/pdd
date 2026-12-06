@@ -185,17 +185,13 @@ body.debug-cursor {
   font-variant-numeric: tabular-nums;
   /* Fallback glow without color-mix (TB40 / older Chromium) */
   text-shadow: 0 0 8px rgba(255, 255, 255, 0.22);
-  transition: opacity 140ms ease, transform 140ms ease;
+  /* No transform/opacity transitions — TB40 flickered blank on scale flashes */
 }
 
 @supports (color: color-mix(in srgb, #000 50%, transparent)) {
   .count {
     text-shadow: 0 0 8px color-mix(in srgb, currentColor 40%, transparent);
   }
-}
-
-.count.updated {
-  transform: scale(1.06);
 }
 
 .offline-indicator {

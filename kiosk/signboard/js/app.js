@@ -63,6 +63,11 @@
   var countsByLevel = {};
   var mqttHandle = null;
   var debugLines = [];
+  /** Cached digit nodes — never rebuild chrome on telemetry. */
+  var countEls = {};
+  var persistTimer = null;
+  var lastMqttOnline = null;
+  var boardHydrated = false;
 
   function debugLog(msg, level) {
     var line = String(msg || "");
@@ -256,7 +261,10 @@
     var intentionalClose = false;
 
     client.on("connect", function () {
-      debugLog("MQTT connected " + brokerUrl);
+      if (lastMqttOnline !== true) {
+        debugLog("MQTT connected " + brokerUrl);
+        lastMqttOnline = true;
+      }
       if (handlers.onStatus) handlers.onStatus(true);
       var list = resolveSubscribeTopics(cfg);
       for (var i = 0; i < list.length; i++) {
@@ -264,31 +272,40 @@
           client.subscribe(topic, { qos: 1 }, function (err) {
             if (err) {
               debugLog("Subscribe failed " + topic + ": " + err, "warn");
-            } else {
-              debugLog("Subscribed " + topic);
             }
+            // Success: stay quiet — reconnect storms would thrash the debug strip.
           });
         })(list[i]);
       }
     });
 
     client.on("reconnect", function () {
-      debugLog("MQTT reconnecting…", "warn");
+      if (lastMqttOnline !== false) {
+        debugLog("MQTT reconnecting…", "warn");
+        lastMqttOnline = false;
+      }
       if (handlers.onStatus) handlers.onStatus(false);
     });
     client.on("close", function () {
       if (!intentionalClose) {
-        debugLog("MQTT closed", "warn");
+        if (lastMqttOnline !== false) {
+          debugLog("MQTT closed", "warn");
+          lastMqttOnline = false;
+        }
         if (handlers.onStatus) handlers.onStatus(false);
       }
     });
     client.on("offline", function () {
-      debugLog("MQTT offline", "warn");
+      if (lastMqttOnline !== false) {
+        debugLog("MQTT offline", "warn");
+        lastMqttOnline = false;
+      }
       if (handlers.onStatus) handlers.onStatus(false);
     });
     client.on("error", function (err) {
       var msg = err && err.message ? err.message : String(err);
       debugLog("MQTT error: " + msg, "error");
+      lastMqttOnline = false;
       if (handlers.onStatus) handlers.onStatus(false);
     });
 
@@ -415,11 +432,18 @@
   }
 
   function persistCounts(cfg, next) {
-    try {
-      localStorage.setItem(storageKey(cfg), JSON.stringify(next));
-    } catch (e) {
-      // ignore quota / private mode
+    // Debounce disk writes — telemetry can tick every ~2.5s for all levels.
+    if (persistTimer) {
+      window.clearTimeout(persistTimer);
     }
+    persistTimer = window.setTimeout(function () {
+      persistTimer = null;
+      try {
+        localStorage.setItem(storageKey(cfg), JSON.stringify(next));
+      } catch (e) {
+        // ignore quota / private mode
+      }
+    }, 750);
   }
 
   function setOffline(isOffline) {
@@ -534,7 +558,73 @@
     );
   }
 
-  function renderBoard() {
+  function countKey(levelId, bayId) {
+    return levelId + ":" + bayId;
+  }
+
+  function cacheCountEls() {
+    countEls = {};
+    if (!boardRoot) return;
+    var nodes = boardRoot.querySelectorAll("[data-count-for]");
+    for (var i = 0; i < nodes.length; i++) {
+      var node = nodes[i];
+      var key = node.getAttribute("data-count-for");
+      if (key) countEls[key] = node;
+    }
+  }
+
+  function boardStructureOk(cfg) {
+    if (!boardRoot || !boardRoot.querySelector(".board-grid")) return false;
+    if (!boardRoot.querySelector(".board-title")) return false;
+    var levels = (cfg && cfg.levels) || [];
+    var bayTypes = (cfg && cfg.bayTypes) || [];
+    for (var i = 0; i < levels.length; i++) {
+      var level = levels[i];
+      for (var j = 0; j < bayTypes.length; j++) {
+        var bay = bayTypes[j];
+        var show = bay.id !== "ev" || levelShowsEv(level);
+        if (!show) continue;
+        if (
+          !boardRoot.querySelector(
+            '[data-count-for="' +
+              cssEscape(level.id) +
+              ":" +
+              cssEscape(bay.id) +
+              '"]'
+          )
+        ) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Prefer patching the HTML first-paint shell in place.
+   * Full innerHTML rebuild is a last resort (missing structure only) — never on MQTT.
+   */
+  function hydrateBoard() {
+    if (!boardRoot || !config) return;
+
+    if (boardStructureOk(config)) {
+      var titleEl = boardRoot.querySelector(".board-title");
+      if (titleEl) {
+        titleEl.textContent = config.title || DEFAULT_TITLE;
+      }
+      cacheCountEls();
+      paintAllCounts();
+      boardHydrated = true;
+      return;
+    }
+
+    rebuildBoardDomOnce();
+    cacheCountEls();
+    paintAllCounts();
+    boardHydrated = true;
+  }
+
+  function rebuildBoardDomOnce() {
     if (!boardRoot || !config) return;
 
     var levels = config.levels || [];
@@ -596,28 +686,35 @@
       "</div></section>";
   }
 
+  function paintAllCounts() {
+    if (!config) return;
+    var levels = config.levels || [];
+    for (var i = 0; i < levels.length; i++) {
+      var levelId = levels[i].id;
+      updateLevelCounts(levelId, countsByLevel[levelId] || {}, null);
+    }
+  }
+
+  /** Update digit text only — never touch chrome / headers / icons. */
   function updateLevelCounts(levelId, levelCounts, changedIds) {
-    if (!boardRoot || !config) return;
+    if (!config) return;
     var bayTypes = config.bayTypes || [];
     for (var i = 0; i < bayTypes.length; i++) {
       var bay = bayTypes[i];
-      var el = boardRoot.querySelector(
-        '[data-count-for="' + cssEscape(levelId) + ":" + cssEscape(bay.id) + '"]'
-      );
+      if (changedIds && !changedIds[bay.id]) continue;
+      var key = countKey(levelId, bay.id);
+      var el = countEls[key];
+      if (!el && boardRoot) {
+        el = boardRoot.querySelector(
+          '[data-count-for="' + cssEscape(levelId) + ":" + cssEscape(bay.id) + '"]'
+        );
+        if (el) countEls[key] = el;
+      }
       if (!el) continue;
       var next = padCount(levelCounts[bay.id], bay.pad);
       if (el.textContent === next) continue;
+      // textContent only — no class toggles, no forced reflow, no scale flash
       el.textContent = next;
-      if (!changedIds || changedIds[bay.id]) {
-        el.classList.remove("updated");
-        void el.offsetWidth;
-        el.classList.add("updated");
-        (function (node) {
-          window.setTimeout(function () {
-            node.classList.remove("updated");
-          }, 200);
-        })(el);
-      }
     }
   }
 
@@ -665,12 +762,13 @@
         config = cfg;
         applyBoardSize(config);
         countsByLevel = loadLastCounts(config);
-        renderBoard();
+        hydrateBoard();
         debugLog(
           "Config OK · levels=" +
             ((config.levels && config.levels.length) || 0) +
             " · broker=" +
-            ((config.broker && config.broker.url) || "(missing)")
+            ((config.broker && config.broker.url) || "(missing)") +
+            (boardHydrated ? " · hydrated in place" : "")
         );
         startMqttSafely();
       })
