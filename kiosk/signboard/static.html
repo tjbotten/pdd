@@ -2,57 +2,193 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
+  <!--
+    TB40 static flicker test — single file, zero JS, zero external CSS/fonts.
+    If this page blanks the same as the live board, the cause is the TB40 client
+    (reload / compositor) or HTTP serve path — not MQTT.
+    Stamp below must stay visible; if it vanishes then reappears, the WebView
+    repainted or reloaded the document.
+  -->
   <meta name="viewport" content="width=256, height=144, initial-scale=1, maximum-scale=1, user-scalable=no" />
-  <meta name="mobile-web-app-capable" content="yes" />
-  <title>PGS Signboard 256×144 (static)</title>
-  <!-- HTML+CSS only — no JS, no MQTT. For TB40 blank/flicker isolation. -->
-  <link rel="stylesheet" href="css/signboard.css" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
+  <title>PGS Signboard STATIC v2</title>
+  <style type="text/css">
+    /* Inlined — no link rel=stylesheet (avoids blank flash if CSS fetch fails). */
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      background: #000;
+      color: #f2f2f2;
+      font-family: "Arial Narrow", Arial, sans-serif;
+      overflow: hidden;
+      cursor: none;
+      -webkit-user-select: none;
+      user-select: none;
+      touch-action: none;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    .app {
+      position: relative;
+      width: 256px;
+      height: 144px;
+      margin: 0 auto;
+      background: #000;
+      overflow: hidden;
+    }
+    .board {
+      display: grid;
+      grid-template-rows: 30px 1fr;
+      width: 100%;
+      height: 100%;
+      padding: 2px 4px 3px;
+      gap: 1px;
+    }
+    .board-header {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 0;
+      padding: 0 2px;
+      text-align: center;
+    }
+    .board-title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: 0;
+      color: #c8c8c8;
+      line-height: 1.1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+      text-align: center;
+    }
+    .board-grid {
+      display: grid;
+      grid-template-columns: 26px minmax(0, 1.15fr) minmax(0, 0.65fr) minmax(0, 0.65fr);
+      grid-template-rows: 22px repeat(4, minmax(0, 1fr));
+      column-gap: 3px;
+      row-gap: 1px;
+      min-height: 0;
+      align-items: stretch;
+    }
+    .col-head {
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      line-height: 1;
+      padding-bottom: 2px;
+      border-bottom: 1px solid #1a1a1a;
+    }
+    .col-head-glyph {
+      display: block;
+      width: 17px;
+      height: 17px;
+      margin-bottom: 1px;
+    }
+    .col-head-glyph svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .corner { border-bottom: 1px solid #1a1a1a; }
+    .level-label {
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      color: #e8e8e8;
+      line-height: 1;
+    }
+    .cell {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      min-width: 0;
+      padding-right: 1px;
+    }
+    .count {
+      font-family: "Courier New", Courier, monospace;
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      line-height: 1;
+      /* no text-shadow, no opacity, no animation, no transition */
+    }
+    .cell.is-empty .count {
+      color: #333;
+      /* solid muted — avoid opacity */
+    }
+    /* Build stamp: watch this during a blank — if it vanishes, TB40 repainted/reloaded. */
+    .stamp {
+      position: absolute;
+      left: 2px;
+      bottom: 1px;
+      z-index: 5;
+      font-family: "Courier New", Courier, monospace;
+      font-size: 6px;
+      line-height: 1;
+      color: #666;
+      letter-spacing: 0.04em;
+      pointer-events: none;
+      white-space: nowrap;
+    }
+  </style>
 </head>
 <body>
-  <div class="app" aria-label="Static signboard test">
-    <div class="board-root">
-      <section class="board" aria-label="Multi-level parking availability (static)">
-        <header class="board-header">
-          <h1 class="board-title">Welcome to Standard Bank Baker Street</h1>
-        </header>
-        <div class="board-grid">
-          <div class="corner" aria-hidden="true"></div>
-          <div class="col-head" data-bay="general" style="color:#39ff14">Parking</div>
-          <div class="col-head col-head-icon" data-bay="disabled" style="color:#0a2a6b" title="Handicapped">
-            <span class="col-head-glyph" aria-label="Handicapped">
-              <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-                <circle cx="32" cy="14" r="5.5" fill="#0a2a6b"/>
-                <path d="M22 26h20" stroke="#0a2a6b" stroke-width="4" stroke-linecap="round"/>
-                <path d="M32 26v10l-8 16" stroke="#0a2a6b" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-                <path d="M32 36l10 8" stroke="#0a2a6b" stroke-width="4" stroke-linecap="round"/>
-                <path d="M20 48c2.5 6 7 9 12 9s9.5-3 12-9" stroke="#0a2a6b" stroke-width="4" stroke-linecap="round"/>
-              </svg>
-            </span>
-          </div>
-          <div class="col-head" data-bay="ev" style="color:#c44dff">EV</div>
-
-          <div class="level-label">B2</div>
-          <div class="cell" data-level="B2" data-bay="general"><span class="count" style="color:#39ff14">042</span></div>
-          <div class="cell" data-level="B2" data-bay="disabled"><span class="count" style="color:#0a2a6b">03</span></div>
-          <div class="cell" data-level="B2" data-bay="ev"><span class="count" style="color:#c44dff">02</span></div>
-
-          <div class="level-label">B3</div>
-          <div class="cell" data-level="B3" data-bay="general"><span class="count" style="color:#39ff14">088</span></div>
-          <div class="cell" data-level="B3" data-bay="disabled"><span class="count" style="color:#0a2a6b">05</span></div>
-          <div class="cell is-empty" data-level="B3" data-bay="ev" aria-hidden="true"><span class="count"></span></div>
-
-          <div class="level-label">B4</div>
-          <div class="cell" data-level="B4" data-bay="general"><span class="count" style="color:#39ff14">112</span></div>
-          <div class="cell" data-level="B4" data-bay="disabled"><span class="count" style="color:#0a2a6b">04</span></div>
-          <div class="cell is-empty" data-level="B4" data-bay="ev" aria-hidden="true"><span class="count"></span></div>
-
-          <div class="level-label">B5</div>
-          <div class="cell" data-level="B5" data-bay="general"><span class="count" style="color:#39ff14">067</span></div>
-          <div class="cell" data-level="B5" data-bay="disabled"><span class="count" style="color:#0a2a6b">06</span></div>
-          <div class="cell is-empty" data-level="B5" data-bay="ev" aria-hidden="true"><span class="count"></span></div>
+  <div class="app">
+    <section class="board" aria-label="Static signboard (no JS)">
+      <header class="board-header">
+        <h1 class="board-title">Welcome to Standard Bank Baker Street</h1>
+      </header>
+      <div class="board-grid">
+        <div class="corner" aria-hidden="true"></div>
+        <div class="col-head" style="color:#39ff14">Parking</div>
+        <div class="col-head" style="color:#0a2a6b" title="Handicapped">
+          <span class="col-head-glyph" aria-label="Handicapped">
+            <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+              <circle cx="32" cy="14" r="5.5" fill="#0a2a6b"/>
+              <path d="M22 26h20" stroke="#0a2a6b" stroke-width="4" stroke-linecap="round"/>
+              <path d="M32 26v10l-8 16" stroke="#0a2a6b" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M32 36l10 8" stroke="#0a2a6b" stroke-width="4" stroke-linecap="round"/>
+              <path d="M20 48c2.5 6 7 9 12 9s9.5-3 12-9" stroke="#0a2a6b" stroke-width="4" stroke-linecap="round"/>
+            </svg>
+          </span>
         </div>
-      </section>
-    </div>
+        <div class="col-head" style="color:#c44dff">EV</div>
+
+        <div class="level-label">B2</div>
+        <div class="cell"><span class="count" style="color:#39ff14">042</span></div>
+        <div class="cell"><span class="count" style="color:#0a2a6b">03</span></div>
+        <div class="cell"><span class="count" style="color:#c44dff">02</span></div>
+
+        <div class="level-label">B3</div>
+        <div class="cell"><span class="count" style="color:#39ff14">088</span></div>
+        <div class="cell"><span class="count" style="color:#0a2a6b">05</span></div>
+        <div class="cell is-empty" aria-hidden="true"><span class="count">··</span></div>
+
+        <div class="level-label">B4</div>
+        <div class="cell"><span class="count" style="color:#39ff14">112</span></div>
+        <div class="cell"><span class="count" style="color:#0a2a6b">04</span></div>
+        <div class="cell is-empty" aria-hidden="true"><span class="count">··</span></div>
+
+        <div class="level-label">B5</div>
+        <div class="cell"><span class="count" style="color:#39ff14">067</span></div>
+        <div class="cell"><span class="count" style="color:#0a2a6b">06</span></div>
+        <div class="cell is-empty" aria-hidden="true"><span class="count">··</span></div>
+      </div>
+    </section>
+    <div class="stamp">STATIC-v2 · no-js · no-ext-css · 2026-12-06</div>
   </div>
 </body>
 </html>

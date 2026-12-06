@@ -20,11 +20,15 @@ Then open (hard-refresh after pull: Ctrl+Shift+R / Cmd+Shift+R):
 http://localhost:8080/kiosk/signboard/?cursor=1
 ```
 
-**Static TB40 flicker test** (HTML+CSS only — no JS, no MQTT):
+**Static TB40 flicker test** (single self-contained HTML file — no JS, no external CSS/fonts, no MQTT):
 
 ```
 http://<PI_IP>:8080/kiosk/signboard/static.html
 ```
+
+Watch the bottom-left stamp `STATIC-v2 · no-js · no-ext-css · …`. If the board blanks and the stamp vanishes then returns, the TB40 WebView is repainting or reloading the document (not MQTT).
+
+`python3 -m http.server` cannot set strong `Cache-Control` response headers; the static page includes meta no-cache hints. For production, serve via nginx with e.g. `Cache-Control: no-store` on `/kiosk/signboard/`.
 
 Default config: [`config/display-signboard-256.json`](../config/display-signboard-256.json).
 
