@@ -34,6 +34,21 @@ google-chrome --kiosk --no-first-run --disable-infobars http://<server>:8080/
 
 Turn the panel's screensaver off. Both stands use that same address. Announcements are stored in one SQLite file and show on both.
 
+## Keep it running
+
+On the AWS host the process listens on `KIOSK_HOST` (`10.10.0.1`, the WireGuard address of `wg0`) and port 8080. That address exists only while `wg0` is up. If it is missing at start, or it disappears later, the process waits and binds again instead of exiting. A request that raises still gets a short HTTP response, and the process keeps serving the other board.
+
+`kiosk/kiosk.service` starts the process after `wg-quick@wg0` and sets `Restart=always`, so if the process does exit it comes back without someone logging in. Secrets stay in `/etc/kiosk/kiosk.env`, which is not in this repo.
+
+Once the updated tree is at `/opt/pdd` on the AWS box, install that unit and restart:
+
+```bash
+sudo cp /opt/pdd/kiosk/kiosk.service /etc/systemd/system/kiosk.service
+sudo systemctl daemon-reload
+sudo systemctl enable kiosk.service
+sudo systemctl restart kiosk.service
+```
+
 ## Environment
 
 | Variable | Required | What it does |

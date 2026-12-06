@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import errno
 import http.client
 import http.cookiejar
+import io
 import json
 import os
 import re
+import socket
 import tempfile
 import threading
 import unittest
 import urllib.parse
 import urllib.request
+from contextlib import redirect_stdout
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import sys
@@ -21,7 +26,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from signboard import news, store, traffic, weather
 from signboard.config import TRAFFIC_GRACE_SECONDS, TRAFFIC_TTL_SECONDS
 from signboard.http_util import UpstreamError
-from signboard.server import serve
+from signboard.server import (
+    AddressUnavailable,
+    KioskServer,
+    address_is_local,
+    listen,
+    serve,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -439,6 +450,191 @@ class ServerTests(unittest.TestCase):
         connection.close()
         status, _body = self._open("/static/display.js")
         self.assertEqual(status, 200)
+
+    def test_bad_content_length_gets_a_response_and_the_server_stays_up(self):
+        captured = io.StringIO()
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        with redirect_stdout(captured):
+            connection.request(
+                "POST",
+                "/admin/login",
+                body=b"password=correct-horse",
+                headers={
+                    "Content-Length": "nope",
+                    "Content-Type": "application/x-www-form-urlencoded",
+                },
+            )
+            response = connection.getresponse()
+            body = response.read()
+        self.assertEqual(response.status, 400)
+        self.assertEqual(body, b"Bad request\n")
+        connection.close()
+        logged = captured.getvalue()
+        self.assertNotIn("correct-horse", logged)
+        self.assertNotIn("nope", logged)
+        status, _html = self._open("/")
+        self.assertEqual(status, 200)
+
+    def test_handler_exception_gets_a_response_and_the_next_request_works(self):
+        handler = self.httpd.RequestHandlerClass
+        original = handler.do_GET
+
+        def do_GET(request):
+            path = urllib.parse.urlparse(request.path).path
+            if path == "/boom":
+                raise RuntimeError("handler blew up")
+            return original(request)
+
+        handler.do_GET = do_GET
+        captured = io.StringIO()
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        with redirect_stdout(captured):
+            connection.request("GET", "/boom")
+            response = connection.getresponse()
+            body = response.read()
+        self.assertEqual(response.status, 500)
+        self.assertEqual(body, b"Request failed\n")
+        connection.close()
+        logged = captured.getvalue()
+        self.assertIn("Request failed: RuntimeError", logged)
+        self.assertNotIn("handler blew up", logged)
+        status, _html = self._open("/")
+        self.assertEqual(status, 200)
+
+
+class BindRetryTests(unittest.TestCase):
+    def test_unassigned_address_is_not_local(self):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            with self.assertRaises(OSError) as caught:
+                sock.bind(("192.0.2.1", 0))
+        finally:
+            sock.close()
+        self.assertEqual(caught.exception.errno, errno.EADDRNOTAVAIL)
+        self.assertFalse(address_is_local("192.0.2.1"))
+        self.assertTrue(address_is_local("127.0.0.1"))
+        self.assertTrue(address_is_local("0.0.0.0"))
+
+    def test_bind_retries_when_the_address_is_missing_then_serves(self):
+        calls = {"n": 0}
+
+        class MissingThenLocal(KioskServer):
+            def __init__(self, address, handler, **kwargs):
+                calls["n"] += 1
+                chosen = ("192.0.2.1", 0) if calls["n"] == 1 else ("127.0.0.1", 0)
+                super().__init__(chosen, handler, **kwargs)
+
+        slept = []
+        server = listen(
+            "192.0.2.1",
+            8080,
+            BaseHTTPRequestHandler,
+            sleep=slept.append,
+            retry_seconds=1.5,
+            server_class=MissingThenLocal,
+        )
+        self.addCleanup(server.server_close)
+        self.assertEqual(calls["n"], 2)
+        self.assertEqual(slept, [1.5])
+        self.assertEqual(server.watch_host, "192.0.2.1")
+
+    def test_bind_does_not_retry_when_the_port_is_taken(self):
+        holder = KioskServer(
+            ("127.0.0.1", 0),
+            BaseHTTPRequestHandler,
+            watch_host="127.0.0.1",
+        )
+        self.addCleanup(holder.server_close)
+        port = holder.server_address[1]
+
+        def fail_sleep(_seconds):
+            raise AssertionError("retried a bind that was not a missing address")
+
+        with self.assertRaises(OSError) as caught:
+            listen("127.0.0.1", port, BaseHTTPRequestHandler, sleep=fail_sleep)
+        self.assertEqual(caught.exception.errno, errno.EADDRINUSE)
+
+    def _failing_socket(self, server, error):
+        server.socket.close()
+
+        class FakeSocket:
+            def accept(self):
+                raise OSError(error, "accept failed")
+
+            def close(self):
+                return None
+
+        server.socket = FakeSocket()
+
+    def test_accept_error_rebinds_only_when_the_address_is_gone(self):
+        gone = KioskServer(
+            ("127.0.0.1", 0),
+            BaseHTTPRequestHandler,
+            watch_host="10.10.0.1",
+            probe=lambda _host: False,
+        )
+        self.addCleanup(gone.server_close)
+        self._failing_socket(gone, errno.EINVAL)
+        with self.assertRaises(AddressUnavailable) as lost:
+            gone.get_request()
+        self.assertEqual(lost.exception.host, "10.10.0.1")
+
+        aborted = KioskServer(
+            ("127.0.0.1", 0),
+            BaseHTTPRequestHandler,
+            watch_host="10.10.0.1",
+            probe=lambda _host: False,
+        )
+        self.addCleanup(aborted.server_close)
+        self._failing_socket(aborted, errno.ECONNABORTED)
+        with self.assertRaises(OSError) as client:
+            aborted.get_request()
+        self.assertEqual(client.exception.errno, errno.ECONNABORTED)
+
+        still_here = KioskServer(
+            ("127.0.0.1", 0),
+            BaseHTTPRequestHandler,
+            watch_host="127.0.0.1",
+            probe=lambda _host: True,
+        )
+        self.addCleanup(still_here.server_close)
+        self._failing_socket(still_here, errno.EINVAL)
+        with self.assertRaises(OSError) as kept:
+            still_here.get_request()
+        self.assertEqual(kept.exception.errno, errno.EINVAL)
+
+    def test_accept_loop_stops_when_the_address_disappears(self):
+        server = KioskServer(
+            ("127.0.0.1", 0),
+            BaseHTTPRequestHandler,
+            watch_host="10.10.0.1",
+            probe=lambda _host: False,
+            probe_interval=0,
+        )
+        self.addCleanup(server.server_close)
+        box = {}
+
+        def run():
+            try:
+                server.serve_forever(poll_interval=0.05)
+            except AddressUnavailable as exc:
+                box["lost"] = exc.host
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        thread.join(3)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(box.get("lost"), "10.10.0.1")
+
+    def test_systemd_unit_restarts_after_wireguard(self):
+        text = (ROOT / "kiosk.service").read_text(encoding="utf-8")
+        self.assertIn("Restart=always", text)
+        self.assertIsNotNone(re.search(r"(?m)^RestartSec=\d+\s*$", text))
+        self.assertIn("wg-quick@wg0.service", text)
+        self.assertIn("WorkingDirectory=/opt/pdd/kiosk", text)
+        self.assertIn("EnvironmentFile=/etc/kiosk/kiosk.env", text)
+        self.assertIn("python3 app.py", text)
+        self.assertIn("StartLimitIntervalSec=0", text)
 
 
 class LiveFeedTests(unittest.TestCase):

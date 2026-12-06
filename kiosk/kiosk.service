@@ -1,0 +1,20 @@
+# Portrait lobby kiosk. Secrets stay in /etc/kiosk/kiosk.env, which is not in git.
+# KIOSK_HOST=10.10.0.1 is the WireGuard address. The process retries that bind
+# on its own; Restart= brings it back if it still exits.
+
+[Unit]
+Description=Portrait lobby kiosk
+After=network-online.target wg-quick@wg0.service
+Wants=network-online.target wg-quick@wg0.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/pdd/kiosk
+EnvironmentFile=/etc/kiosk/kiosk.env
+ExecStart=/usr/bin/python3 app.py
+Restart=always
+RestartSec=5
+StartLimitIntervalSec=0
+
+[Install]
+WantedBy=multi-user.target
