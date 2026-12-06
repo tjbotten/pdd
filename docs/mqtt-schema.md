@@ -40,7 +40,7 @@ pgs/{siteId}/levels/{levelId}/availability
 |-------|------|----------|--------|
 | `general` | number | yes* | Free GENERAL bays |
 | `disabled` | number | yes* | Free handicapped / DISABLED bays (ThingsBoard upstream key may be `handicapped`; Node-RED publishes `disabled`) |
-| `ev` | number | optional* | Free EV bays (used on B2 for the 256×144 board; portrait B1 when configured) |
+| `ev` | number | optional* | Free EV bays (used on B2 for the 2560×1440 board; portrait B1 when configured) |
 | `wealth_and_investment` | number | optional* | Free WEALTH AND INVESTMENT bays (portrait B1 only; ignored on the multi-level signboard) |
 | `levelId` | string | no | Echo for debugging |
 | `ts` | ISO-8601 string | no | Publisher timestamp |
@@ -50,7 +50,7 @@ pgs/{siteId}/levels/{levelId}/availability
 
 Bay type ids are **snake_case** and must match `config.bayTypes[].id`.
 
-### Multi-level 256×144 signboard
+### Multi-level 2560×1440 signboard
 
 Same availability topic pattern, one retained message **per level**. Config lists levels B2–B5; the board subscribes to each:
 
@@ -59,7 +59,7 @@ Same availability topic pattern, one retained message **per level**. Config list
 - `pgs/{siteId}/levels/B4/availability` — `general`, `disabled`
 - `pgs/{siteId}/levels/B5/availability` — `general`, `disabled`
 
-See [`docs/signboard-256.md`](signboard-256.md) and [`config/display-signboard-256.json`](../config/display-signboard-256.json).
+See [`docs/signboard-256.md`](signboard-256.md) and [`config/display-signboard-256.json`](../config/display-signboard-256.json) (filename kept; canvas is 2560×1440).
 
 ### Per-display screen switch (stub)
 
@@ -99,9 +99,10 @@ Each physical screen loads a JSON config:
 - `defaults` — seed counts before first MQTT message / when cache empty
 - `screen` — initial screen id (overridable by `?screen=` or MQTT)
 
-**256×144 multi-level** — `config/display-signboard-256.json`:
+**2560×1440 multi-level** — `config/display-signboard-256.json`:
 
 - `displayId`, `siteId`, `title`
+- `board` / `boardWidth` / `boardHeight` — canvas CSS pixels (default 2560×1440)
 - `broker.url` — same WebSocket convention
 - `levels[]` — `{ id, label, showEv }` (EV only where `showEv: true`)
 - `bayTypes[]` — `general` (Parking) / `disabled` (handicapped icon, navy) / `ev` labels + colours

@@ -1,6 +1,8 @@
-# 256×144 multi-level signboard
+# 2560×1440 multi-level signboard
 
-Compact advertising-style LED/LCD parking board for levels **B2–B5**. Fixed canvas **256×144** CSS pixels — not the 65" portrait Level B1 layout.
+Advertising-style LED/LCD parking board for levels **B2–B5**. Fixed canvas **2560×1440** CSS pixels (16:9; ~10× the earlier 256×144 prototype) — not the 65" portrait Level B1 layout.
+
+Config filename `display-signboard-256.json` is kept so existing Pi `?config=` / default paths keep working; the file targets **2560×1440**. Optional `boardWidth` / `boardHeight` (or `board: "WxH"`) override the CSS defaults.
 
 ## Open locally
 
@@ -12,7 +14,7 @@ npm run broker:node          # or: docker compose up -d
 python3 -m http.server 8080
 ```
 
-Then open:
+Then open (hard-refresh after pull: Ctrl+Shift+R / Cmd+Shift+R):
 
 ```
 http://localhost:8080/kiosk/signboard/?cursor=1
@@ -78,3 +80,13 @@ Payload keys used here: `general`, `disabled`, optional `ev` (B2). See [mqtt-sch
 ## Offline
 
 Last-known counts stay on screen (memory + `localStorage`). A small amber dot appears when the WebSocket broker is unreachable.
+
+## Pi hard-refresh
+
+On the kiosk Chromium URL, after deploying this branch:
+
+```
+http://<pi-host>:8080/kiosk/signboard/?cursor=1
+```
+
+Hard-refresh so CSS/JS are not cached (`Ctrl+Shift+R`, or quit Chromium and relaunch the kiosk script). Confirm the fixed canvas is **2560×1440** (DevTools → element `.app` size, or page title `PGS Signboard 2560×1440`).

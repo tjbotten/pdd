@@ -7,8 +7,9 @@
   --grid-line: #1a1a1a;
   --font-ui: "Barlow Condensed", "Arial Narrow", sans-serif;
   --font-count: "Orbitron", "Courier New", monospace;
-  --board-w: 256px;
-  --board-h: 144px;
+  /* Default canvas; JS may override from config.board / boardWidth / boardHeight */
+  --board-w: 2560px;
+  --board-h: 1440px;
 }
 
 *,
@@ -52,11 +53,11 @@ body.debug-cursor {
 
 .board {
   display: grid;
-  grid-template-rows: 22px 1fr;
+  grid-template-rows: 220px 1fr;
   width: 100%;
   height: 100%;
-  padding: 3px 5px 4px;
-  gap: 1px;
+  padding: 30px 50px 40px;
+  gap: 10px;
 }
 
 .board-header {
@@ -64,12 +65,12 @@ body.debug-cursor {
   align-items: center;
   justify-content: flex-start;
   min-height: 0;
-  padding: 0 10px 0 1px;
+  padding: 0 100px 0 10px;
 }
 
 .board-title {
   margin: 0;
-  font-size: 8px;
+  font-size: 80px;
   font-weight: 600;
   letter-spacing: 0.02em;
   text-transform: none;
@@ -83,10 +84,10 @@ body.debug-cursor {
 
 .board-grid {
   display: grid;
-  grid-template-columns: 26px minmax(0, 1.15fr) minmax(0, 0.65fr) minmax(0, 0.65fr);
-  grid-template-rows: 16px repeat(4, minmax(0, 1fr));
-  column-gap: 3px;
-  row-gap: 1px;
+  grid-template-columns: 260px minmax(0, 1.15fr) minmax(0, 0.65fr) minmax(0, 0.65fr);
+  grid-template-rows: 160px repeat(4, minmax(0, 1fr));
+  column-gap: 30px;
+  row-gap: 10px;
   min-height: 0;
   align-items: stretch;
 }
@@ -95,12 +96,12 @@ body.debug-cursor {
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  font-size: 8px;
+  font-size: 80px;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   line-height: 1;
-  padding-bottom: 2px;
+  padding-bottom: 20px;
   border-bottom: 1px solid var(--grid-line);
 }
 
@@ -115,7 +116,7 @@ body.debug-cursor {
 
 .cell[data-bay="disabled"] .count {
   /* Keep navy dark — glow soft enough not to read as sky blue */
-  text-shadow: 0 0 5px color-mix(in srgb, #0a2a6b 28%, transparent);
+  text-shadow: 0 0 50px color-mix(in srgb, #0a2a6b 28%, transparent);
 }
 
 .col-head[data-bay="ev"] {
@@ -128,9 +129,9 @@ body.debug-cursor {
 
 .col-head-glyph {
   display: block;
-  width: 12px;
-  height: 12px;
-  margin-bottom: 1px;
+  width: 120px;
+  height: 120px;
+  margin-bottom: 10px;
 }
 
 .col-head-glyph svg {
@@ -147,7 +148,7 @@ body.debug-cursor {
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  font-size: 13px;
+  font-size: 130px;
   font-weight: 700;
   letter-spacing: 0.06em;
   color: #e8e8e8;
@@ -159,7 +160,7 @@ body.debug-cursor {
   align-items: center;
   justify-content: flex-end;
   min-width: 0;
-  padding-right: 1px;
+  padding-right: 10px;
 }
 
 .cell.is-empty .count {
@@ -169,12 +170,12 @@ body.debug-cursor {
 
 .count {
   font-family: var(--font-count);
-  font-size: 22px;
+  font-size: 220px;
   font-weight: 700;
   letter-spacing: 0.04em;
   line-height: 1;
   font-variant-numeric: tabular-nums;
-  text-shadow: 0 0 8px color-mix(in srgb, currentColor 40%, transparent);
+  text-shadow: 0 0 80px color-mix(in srgb, currentColor 40%, transparent);
   transition: opacity 140ms ease, transform 140ms ease;
 }
 
@@ -184,8 +185,8 @@ body.debug-cursor {
 
 .offline-indicator {
   position: absolute;
-  top: 3px;
-  right: 4px;
+  top: 30px;
+  right: 40px;
   display: inline-flex;
   align-items: center;
   z-index: 10;
@@ -197,11 +198,11 @@ body.debug-cursor {
 }
 
 .offline-dot {
-  width: 6px;
-  height: 6px;
+  width: 60px;
+  height: 60px;
   border-radius: 50%;
   background: var(--offline);
-  box-shadow: 0 0 6px var(--offline);
+  box-shadow: 0 0 60px var(--offline);
   animation: pulse 1.6s ease-in-out infinite;
 }
 
@@ -216,7 +217,7 @@ body.debug-cursor {
 }
 
 /* Dev: when the browser window is larger than the panel, keep the board fixed */
-@media (min-width: 257px), (min-height: 145px) {
+@media (min-width: 2561px), (min-height: 1441px) {
   html,
   body {
     display: flex;
