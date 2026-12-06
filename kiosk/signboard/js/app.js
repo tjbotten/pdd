@@ -1,286 +1,708 @@
 /**
  * 2560×1440 multi-level parking signboard (B2–B5).
- * Reuses shared MQTT client; layout is independent of the portrait B1 kiosk.
- * Canvas size comes from CSS defaults, overridden by config.board / boardWidth / boardHeight.
+ * Classic (non-module) script for Novastar TB40 / embedded WebViews.
+ * First paint comes from index.html shell; this script upgrades counts + MQTT.
+ * Avoids ES modules, optional chaining, replaceAll, structuredClone.
  */
+(function (global) {
+  "use strict";
 
-import {
-  connectMqtt,
-  levelIdFromAvailabilityTopic,
-} from "../../js/mqtt-client.js";
-import { iconSvg } from "../../js/icons.js";
+  var STORAGE_KEY = "pgs-signboard-last-counts";
+  var DEFAULT_BOARD_W = 2560;
+  var DEFAULT_BOARD_H = 1440;
+  var DEFAULT_TITLE = "Welcome to Standard Bank Baker Street";
 
-const STORAGE_KEY = "pgs-signboard-last-counts";
-const DEFAULT_BOARD_W = 2560;
-const DEFAULT_BOARD_H = 1440;
-const params = new URLSearchParams(window.location.search);
-/** Same path the Pi already uses — file targets 2560×1440; name kept for compatibility. */
-const configUrl = params.get("config") || "../../config/display-signboard-256.json";
-
-if (params.has("cursor")) {
-  document.body.classList.add("debug-cursor");
-}
-
-const boardRoot = document.getElementById("board-root");
-const offlineEl = document.getElementById("offline-indicator");
-
-let config = null;
-/** @type {Record<string, Record<string, number>>} */
-let countsByLevel = {};
-
-async function main() {
-  config = await loadConfig(configUrl);
-  applyBoardSize(config);
-  countsByLevel = loadLastCounts(config);
-  renderBoard();
-  setOffline(true);
-
-  try {
-    connectMqtt(config, {
-      onStatus: (online) => setOffline(!online),
-      onMessage: handleMessage,
-    });
-  } catch (err) {
-    console.error(err);
-    setOffline(true);
+  if (typeof Number.isFinite !== "function") {
+    Number.isFinite = function (n) {
+      return typeof n === "number" && isFinite(n);
+    };
   }
-}
 
-async function loadConfig(url) {
-  const res = await fetch(url, { cache: "no-store" });
-  if (!res.ok) throw new Error(`Failed to load config: ${url} (${res.status})`);
-  return res.json();
-}
-
-/**
- * Resolve canvas CSS pixels from config.
- * Prefers boardWidth/boardHeight; else parses board like "2560x1440".
- */
-function resolveBoardSize(cfg) {
-  let w = Number(cfg?.boardWidth);
-  let h = Number(cfg?.boardHeight);
-  if ((!Number.isFinite(w) || w <= 0 || !Number.isFinite(h) || h <= 0) && typeof cfg?.board === "string") {
-    const m = /^(\d+)\s*[x×]\s*(\d+)$/i.exec(cfg.board.trim());
-    if (m) {
-      w = Number(m[1]);
-      h = Number(m[2]);
-    }
-  }
-  return {
-    width: Number.isFinite(w) && w > 0 ? Math.floor(w) : DEFAULT_BOARD_W,
-    height: Number.isFinite(h) && h > 0 ? Math.floor(h) : DEFAULT_BOARD_H,
-  };
-}
-
-function applyBoardSize(cfg) {
-  const { width, height } = resolveBoardSize(cfg);
-  const root = document.documentElement;
-  root.style.setProperty("--board-w", `${width}px`);
-  root.style.setProperty("--board-h", `${height}px`);
-  const vp = document.querySelector('meta[name="viewport"]');
-  if (vp) {
-    vp.setAttribute(
-      "content",
-      `width=${width}, height=${height}, initial-scale=1, maximum-scale=1, user-scalable=no`
+  /** Minimal query helpers — avoid depending solely on URLSearchParams. */
+  function queryHas(name) {
+    var q = String(window.location.search || "");
+    return (
+      q.indexOf("?" + name + "=") !== -1 ||
+      q.indexOf("&" + name + "=") !== -1 ||
+      q.indexOf("?" + name) !== -1 ||
+      q.indexOf("&" + name) !== -1
     );
   }
-  document.title = `PGS Signboard ${width}×${height}`;
-}
 
-function loadLastCounts(cfg) {
-  const defaults = cloneDefaults(cfg.defaults);
-  try {
-    const raw = localStorage.getItem(storageKey(cfg));
-    if (!raw) return defaults;
-    const parsed = JSON.parse(raw);
-    return mergeLevelCounts(defaults, parsed);
-  } catch {
-    return defaults;
-  }
-}
-
-function cloneDefaults(defaults) {
-  const out = {};
-  if (!defaults || typeof defaults !== "object") return out;
-  for (const [levelId, values] of Object.entries(defaults)) {
-    out[levelId] = { ...(values || {}) };
-  }
-  return out;
-}
-
-function mergeLevelCounts(base, incoming) {
-  const out = cloneDefaults(base);
-  if (!incoming || typeof incoming !== "object") return out;
-  for (const [levelId, values] of Object.entries(incoming)) {
-    if (!values || typeof values !== "object") continue;
-    out[levelId] = { ...(out[levelId] || {}), ...values };
-  }
-  return out;
-}
-
-function persistCounts(cfg, next) {
-  try {
-    localStorage.setItem(storageKey(cfg), JSON.stringify(next));
-  } catch {
-    // ignore quota / private mode
-  }
-}
-
-function storageKey(cfg) {
-  return `${STORAGE_KEY}:${cfg.displayId || "signboard-256"}`;
-}
-
-function setOffline(isOffline) {
-  if (!offlineEl) return;
-  offlineEl.hidden = !isOffline;
-}
-
-function handleMessage(topic, data) {
-  if (!config) return;
-  const levelId = levelIdFromAvailabilityTopic(topic);
-  if (!levelId) return;
-  if (!config.levels?.some((level) => level.id === levelId)) return;
-  applyAvailability(levelId, data);
-}
-
-function applyAvailability(levelId, data) {
-  if (!data || typeof data !== "object" || Array.isArray(data)) {
-    console.warn("Ignoring non-object availability payload", data);
-    return;
+  function queryGet(name) {
+    if (typeof URLSearchParams !== "undefined") {
+      try {
+        var v = new URLSearchParams(window.location.search).get(name);
+        if (v != null) return v;
+      } catch (e) {
+        /* fall through */
+      }
+    }
+    var re = new RegExp("[?&]" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "=([^&]*)");
+    var m = re.exec(window.location.search || "");
+    return m ? decodeURIComponent(m[1].replace(/\+/g, " ")) : null;
   }
 
-  const source =
-    data.counts && typeof data.counts === "object" && !Array.isArray(data.counts)
-      ? { ...data, ...data.counts }
-      : data;
+  /** Same path the Pi already uses — file targets 2560×1440; name kept for compatibility. */
+  var configUrl = queryGet("config") || "../../config/display-signboard-256.json";
+  var debugEnabled = queryHas("debug");
 
-  const prev = { ...(countsByLevel[levelId] || {}) };
-  const next = { ...prev };
-  const changed = new Set();
+  if (queryHas("cursor")) {
+    document.body.classList.add("debug-cursor");
+  }
+  if (debugEnabled) {
+    document.body.classList.add("debug-on");
+  }
 
-  for (const bay of config.bayTypes || []) {
-    if (!Object.prototype.hasOwnProperty.call(source, bay.id)) continue;
-    const n = Number(source[bay.id]);
-    if (!Number.isFinite(n)) continue;
-    const value = Math.max(0, Math.floor(n));
-    if (next[bay.id] !== value) {
-      next[bay.id] = value;
-      changed.add(bay.id);
+  var boardRoot = document.getElementById("board-root");
+  var offlineEl = document.getElementById("offline-indicator");
+  var debugEl = document.getElementById("debug-strip");
+
+  var config = null;
+  /** @type {Record<string, Record<string, number>>} */
+  var countsByLevel = {};
+  var mqttHandle = null;
+  var debugLines = [];
+
+  function debugLog(msg, level) {
+    var line = String(msg || "");
+    var entry = {
+      t: new Date().toISOString().slice(11, 19),
+      level: level || "info",
+      msg: line,
+    };
+    debugLines.push(entry);
+    if (debugLines.length > 40) debugLines.shift();
+    if (typeof console !== "undefined") {
+      if (level === "error") console.error("[signboard]", line);
+      else if (level === "warn") console.warn("[signboard]", line);
+      else console.log("[signboard]", line);
+    }
+    renderDebugStrip();
+  }
+
+  function renderDebugStrip() {
+    if (!debugEl) return;
+    if (!debugEnabled) {
+      debugEl.hidden = true;
+      return;
+    }
+    debugEl.hidden = false;
+    var html = [];
+    html.push('<div class="debug-strip-inner">');
+    html.push('<strong>TB40 debug</strong> · ');
+    html.push(escapeHtml(configUrl));
+    if (config && config.broker && config.broker.url) {
+      html.push(" · broker ");
+      html.push(escapeHtml(config.broker.url));
+    }
+    html.push('<ul class="debug-log">');
+    for (var i = Math.max(0, debugLines.length - 12); i < debugLines.length; i++) {
+      var e = debugLines[i];
+      html.push(
+        '<li class="debug-' +
+          escapeAttr(e.level) +
+          '"><span class="debug-t">' +
+          escapeHtml(e.t) +
+          "</span> " +
+          escapeHtml(e.msg) +
+          "</li>"
+      );
+    }
+    html.push("</ul></div>");
+    debugEl.innerHTML = html.join("");
+  }
+
+  /* ---------- icons (inlined; no ES imports) ---------- */
+
+  function iconSvg(name, color) {
+    var stroke = color || "currentColor";
+    if (name === "car") {
+      return (
+        '<svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+        '<path d="M16 40h32l-3.5-12.5a6 6 0 0 0-5.7-4.5H25.2a6 6 0 0 0-5.7 4.5L16 40Z" stroke="' +
+        stroke +
+        '" stroke-width="3.5" stroke-linejoin="round"/>' +
+        '<path d="M20 28h24" stroke="' +
+        stroke +
+        '" stroke-width="3" stroke-linecap="round"/>' +
+        '<circle cx="22" cy="44" r="4.5" stroke="' +
+        stroke +
+        '" stroke-width="3"/>' +
+        '<circle cx="42" cy="44" r="4.5" stroke="' +
+        stroke +
+        '" stroke-width="3"/>' +
+        '<path d="M26 22c2.2-3.5 4.8-5 6-5s3.8 1.5 6 5" stroke="' +
+        stroke +
+        '" stroke-width="3" stroke-linecap="round"/>' +
+        '<path d="M28 34h8" stroke="' +
+        stroke +
+        '" stroke-width="2.5" stroke-linecap="round"/>' +
+        "</svg>"
+      );
+    }
+    if (name === "accessibility") {
+      return (
+        '<svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+        '<circle cx="32" cy="14" r="5.5" fill="' +
+        stroke +
+        '"/>' +
+        '<path d="M22 26h20" stroke="' +
+        stroke +
+        '" stroke-width="4" stroke-linecap="round"/>' +
+        '<path d="M32 26v10l-8 16" stroke="' +
+        stroke +
+        '" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>' +
+        '<path d="M32 36l10 8" stroke="' +
+        stroke +
+        '" stroke-width="4" stroke-linecap="round"/>' +
+        '<path d="M20 48c2.5 6 7 9 12 9s9.5-3 12-9" stroke="' +
+        stroke +
+        '" stroke-width="4" stroke-linecap="round"/>' +
+        "</svg>"
+      );
+    }
+    if (name === "ev") {
+      return (
+        '<svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+        '<rect x="18" y="12" width="22" height="36" rx="3" stroke="' +
+        stroke +
+        '" stroke-width="3.5"/>' +
+        '<path d="M26 22h6l-4 10h6l-8 14 2-10h-6l4-14Z" fill="' +
+        stroke +
+        '"/>' +
+        '<path d="M40 20h6a4 4 0 0 1 4 4v10" stroke="' +
+        stroke +
+        '" stroke-width="3.5" stroke-linecap="round"/>' +
+        '<circle cx="50" cy="38" r="3.5" fill="' +
+        stroke +
+        '"/>' +
+        '<path d="M24 52h10" stroke="' +
+        stroke +
+        '" stroke-width="3.5" stroke-linecap="round"/>' +
+        "</svg>"
+      );
+    }
+    return "";
+  }
+
+  /* ---------- MQTT helpers (classic; uses global mqtt from vendor) ---------- */
+
+  function resolveSubscribeTopics(cfg) {
+    var topics = {};
+    var add = function (t) {
+      if (t) topics[t] = true;
+    };
+
+    var availability = cfg.topics && cfg.topics.availability;
+    if (Array.isArray(availability)) {
+      for (var i = 0; i < availability.length; i++) add(availability[i]);
+    } else if (availability) {
+      add(availability);
+    }
+
+    if (cfg.topics && cfg.topics.screen) add(cfg.topics.screen);
+
+    if (cfg.siteId && Array.isArray(cfg.levels)) {
+      for (var j = 0; j < cfg.levels.length; j++) {
+        var level = cfg.levels[j];
+        var levelId = level && level.id;
+        if (!levelId) continue;
+        add("pgs/" + cfg.siteId + "/levels/" + levelId + "/availability");
+      }
+    }
+
+    var out = [];
+    for (var key in topics) {
+      if (Object.prototype.hasOwnProperty.call(topics, key)) out.push(key);
+    }
+    return out;
+  }
+
+  function levelIdFromAvailabilityTopic(topic) {
+    var match = String(topic).match(/^pgs\/[^/]+\/levels\/([^/]+)\/availability$/);
+    return match ? match[1] : null;
+  }
+
+  function connectMqtt(cfg, handlers) {
+    handlers = handlers || {};
+    var brokerUrl = cfg.broker && cfg.broker.url;
+    if (!brokerUrl) {
+      throw new Error("Missing broker.url in display config");
+    }
+    if (typeof mqtt === "undefined") {
+      throw new Error("mqtt.js failed to load (vendor/mqtt.min.js)");
+    }
+
+    var prefix = (cfg.broker && cfg.broker.clientIdPrefix) || "pgs-kiosk";
+    var displayId = cfg.displayId || "anon";
+    var clientId =
+      prefix + "-" + displayId + "-" + Math.random().toString(16).slice(2, 8);
+
+    var options = {
+      clientId: clientId,
+      clean: true,
+      reconnectPeriod: 3000,
+      connectTimeout: 8000,
+      protocolVersion: 4,
+    };
+
+    if (cfg.broker && cfg.broker.username) {
+      options.username = cfg.broker.username;
+      options.password = cfg.broker.password || "";
+    }
+
+    var client = mqtt.connect(brokerUrl, options);
+    var intentionalClose = false;
+
+    client.on("connect", function () {
+      debugLog("MQTT connected " + brokerUrl);
+      if (handlers.onStatus) handlers.onStatus(true);
+      var list = resolveSubscribeTopics(cfg);
+      for (var i = 0; i < list.length; i++) {
+        (function (topic) {
+          client.subscribe(topic, { qos: 1 }, function (err) {
+            if (err) {
+              debugLog("Subscribe failed " + topic + ": " + err, "warn");
+            } else {
+              debugLog("Subscribed " + topic);
+            }
+          });
+        })(list[i]);
+      }
+    });
+
+    client.on("reconnect", function () {
+      debugLog("MQTT reconnecting…", "warn");
+      if (handlers.onStatus) handlers.onStatus(false);
+    });
+    client.on("close", function () {
+      if (!intentionalClose) {
+        debugLog("MQTT closed", "warn");
+        if (handlers.onStatus) handlers.onStatus(false);
+      }
+    });
+    client.on("offline", function () {
+      debugLog("MQTT offline", "warn");
+      if (handlers.onStatus) handlers.onStatus(false);
+    });
+    client.on("error", function (err) {
+      var msg = err && err.message ? err.message : String(err);
+      debugLog("MQTT error: " + msg, "error");
+      if (handlers.onStatus) handlers.onStatus(false);
+    });
+
+    client.on("message", function (topic, payload) {
+      var text = payload.toString();
+      var data = text;
+      try {
+        data = JSON.parse(text);
+      } catch (e) {
+        // keep raw string
+      }
+      if (handlers.onMessage) handlers.onMessage(topic, data, text);
+    });
+
+    return {
+      client: client,
+      disconnect: function () {
+        intentionalClose = true;
+        client.end(true);
+      },
+    };
+  }
+
+  /* ---------- config / counts ---------- */
+
+  function loadConfig(url) {
+    return fetch(url, { cache: "no-store" }).then(function (res) {
+      if (!res.ok) {
+        throw new Error("Failed to load config: " + url + " (" + res.status + ")");
+      }
+      return res.json();
+    });
+  }
+
+  function resolveBoardSize(cfg) {
+    var w = Number(cfg && cfg.boardWidth);
+    var h = Number(cfg && cfg.boardHeight);
+    if (
+      (!Number.isFinite(w) || w <= 0 || !Number.isFinite(h) || h <= 0) &&
+      cfg &&
+      typeof cfg.board === "string"
+    ) {
+      var m = /^(\d+)\s*[x×]\s*(\d+)$/i.exec(cfg.board.trim());
+      if (m) {
+        w = Number(m[1]);
+        h = Number(m[2]);
+      }
+    }
+    return {
+      width: Number.isFinite(w) && w > 0 ? Math.floor(w) : DEFAULT_BOARD_W,
+      height: Number.isFinite(h) && h > 0 ? Math.floor(h) : DEFAULT_BOARD_H,
+    };
+  }
+
+  function applyBoardSize(cfg) {
+    var size = resolveBoardSize(cfg);
+    var root = document.documentElement;
+    root.style.setProperty("--board-w", size.width + "px");
+    root.style.setProperty("--board-h", size.height + "px");
+    var vp = document.querySelector('meta[name="viewport"]');
+    if (vp) {
+      vp.setAttribute(
+        "content",
+        "width=" +
+          size.width +
+          ", height=" +
+          size.height +
+          ", initial-scale=1, maximum-scale=1, user-scalable=no"
+      );
+    }
+    document.title = "PGS Signboard " + size.width + "\u00d7" + size.height;
+  }
+
+  function storageKey(cfg) {
+    return STORAGE_KEY + ":" + ((cfg && cfg.displayId) || "signboard-256");
+  }
+
+  function cloneDefaults(defaults) {
+    var out = {};
+    if (!defaults || typeof defaults !== "object") return out;
+    var levelIds = Object.keys(defaults);
+    for (var i = 0; i < levelIds.length; i++) {
+      var levelId = levelIds[i];
+      var values = defaults[levelId] || {};
+      var copy = {};
+      var keys = Object.keys(values);
+      for (var j = 0; j < keys.length; j++) {
+        copy[keys[j]] = values[keys[j]];
+      }
+      out[levelId] = copy;
+    }
+    return out;
+  }
+
+  function mergeLevelCounts(base, incoming) {
+    var out = cloneDefaults(base);
+    if (!incoming || typeof incoming !== "object") return out;
+    var levelIds = Object.keys(incoming);
+    for (var i = 0; i < levelIds.length; i++) {
+      var levelId = levelIds[i];
+      var values = incoming[levelId];
+      if (!values || typeof values !== "object") continue;
+      var merged = {};
+      var prev = out[levelId] || {};
+      var pk = Object.keys(prev);
+      for (var a = 0; a < pk.length; a++) merged[pk[a]] = prev[pk[a]];
+      var ik = Object.keys(values);
+      for (var b = 0; b < ik.length; b++) merged[ik[b]] = values[ik[b]];
+      out[levelId] = merged;
+    }
+    return out;
+  }
+
+  function loadLastCounts(cfg) {
+    var defaults = cloneDefaults(cfg && cfg.defaults);
+    try {
+      var raw = localStorage.getItem(storageKey(cfg));
+      if (!raw) return defaults;
+      var parsed = JSON.parse(raw);
+      return mergeLevelCounts(defaults, parsed);
+    } catch (e) {
+      return defaults;
     }
   }
 
-  countsByLevel = {
-    ...countsByLevel,
-    [levelId]: next,
+  function persistCounts(cfg, next) {
+    try {
+      localStorage.setItem(storageKey(cfg), JSON.stringify(next));
+    } catch (e) {
+      // ignore quota / private mode
+    }
+  }
+
+  function setOffline(isOffline) {
+    if (!offlineEl) return;
+    offlineEl.hidden = !isOffline;
+  }
+
+  function handleMessage(topic, data) {
+    if (!config) return;
+    var levelId = levelIdFromAvailabilityTopic(topic);
+    if (!levelId) return;
+    var levels = config.levels || [];
+    var known = false;
+    for (var i = 0; i < levels.length; i++) {
+      if (levels[i].id === levelId) {
+        known = true;
+        break;
+      }
+    }
+    if (!known) return;
+    applyAvailability(levelId, data);
+  }
+
+  function applyAvailability(levelId, data) {
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      debugLog("Ignoring non-object availability payload", "warn");
+      return;
+    }
+
+    var source = data;
+    if (data.counts && typeof data.counts === "object" && !Array.isArray(data.counts)) {
+      source = {};
+      var dk = Object.keys(data);
+      for (var i = 0; i < dk.length; i++) source[dk[i]] = data[dk[i]];
+      var ck = Object.keys(data.counts);
+      for (var j = 0; j < ck.length; j++) source[ck[j]] = data.counts[ck[j]];
+    }
+
+    var prev = countsByLevel[levelId] || {};
+    var next = {};
+    var pk = Object.keys(prev);
+    for (var a = 0; a < pk.length; a++) next[pk[a]] = prev[pk[a]];
+
+    var changed = {};
+    var bayTypes = config.bayTypes || [];
+    for (var b = 0; b < bayTypes.length; b++) {
+      var bay = bayTypes[b];
+      if (!Object.prototype.hasOwnProperty.call(source, bay.id)) continue;
+      var n = Number(source[bay.id]);
+      if (!Number.isFinite(n)) continue;
+      var value = Math.max(0, Math.floor(n));
+      if (next[bay.id] !== value) {
+        next[bay.id] = value;
+        changed[bay.id] = true;
+      }
+    }
+
+    var updated = {};
+    var existingLevels = Object.keys(countsByLevel);
+    for (var e = 0; e < existingLevels.length; e++) {
+      updated[existingLevels[e]] = countsByLevel[existingLevels[e]];
+    }
+    updated[levelId] = next;
+    countsByLevel = updated;
+    persistCounts(config, countsByLevel);
+
+    if (Object.keys(changed).length) {
+      updateLevelCounts(levelId, next, changed);
+    }
+  }
+
+  function padCount(value, width) {
+    var n = Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
+    var w = width == null ? 2 : width;
+    var s = String(n);
+    while (s.length < w) s = "0" + s;
+    return s;
+  }
+
+  function levelShowsEv(level) {
+    return !!(level && level.showEv);
+  }
+
+  function renderColHead(bay) {
+    var title = escapeAttr(bay.hint || bay.label || bay.id);
+    var color = bay.color || "currentColor";
+    if (bay.icon) {
+      return (
+        '<div class="col-head col-head-icon" data-bay="' +
+        escapeAttr(bay.id) +
+        '" title="' +
+        title +
+        '" style="color:' +
+        escapeAttr(color) +
+        '"><span class="col-head-glyph" aria-label="' +
+        escapeAttr(bay.label || bay.id) +
+        '">' +
+        iconSvg(bay.icon, color) +
+        "</span></div>"
+      );
+    }
+    return (
+      '<div class="col-head" data-bay="' +
+      escapeAttr(bay.id) +
+      '" title="' +
+      title +
+      '" style="color:' +
+      escapeAttr(color) +
+      '">' +
+      escapeHtml(bay.label) +
+      "</div>"
+    );
+  }
+
+  function renderBoard() {
+    if (!boardRoot || !config) return;
+
+    var levels = config.levels || [];
+    var bayTypes = config.bayTypes || [];
+    var title = escapeHtml(config.title || DEFAULT_TITLE);
+    var heads = "";
+    for (var h = 0; h < bayTypes.length; h++) {
+      heads += renderColHead(bayTypes[h]);
+    }
+
+    var rows = "";
+    for (var i = 0; i < levels.length; i++) {
+      var level = levels[i];
+      var levelCounts = countsByLevel[level.id] || {};
+      rows +=
+        '<div class="level-label">' +
+        escapeHtml(level.label || level.id) +
+        "</div>";
+      for (var j = 0; j < bayTypes.length; j++) {
+        var bay = bayTypes[j];
+        var show = bay.id !== "ev" || levelShowsEv(level);
+        if (!show) {
+          rows +=
+            '<div class="cell is-empty" data-level="' +
+            escapeAttr(level.id) +
+            '" data-bay="' +
+            escapeAttr(bay.id) +
+            '" aria-hidden="true"><span class="count"></span></div>';
+        } else {
+          rows +=
+            '<div class="cell" data-level="' +
+            escapeAttr(level.id) +
+            '" data-bay="' +
+            escapeAttr(bay.id) +
+            '"><span class="count" data-count-for="' +
+            escapeAttr(level.id) +
+            ":" +
+            escapeAttr(bay.id) +
+            '" style="color:' +
+            escapeAttr(bay.color) +
+            '">' +
+            padCount(levelCounts[bay.id], bay.pad) +
+            "</span></div>";
+        }
+      }
+    }
+
+    boardRoot.innerHTML =
+      '<section class="board" aria-label="Multi-level parking availability">' +
+      '<header class="board-header">' +
+      '<h1 class="board-title">' +
+      title +
+      "</h1>" +
+      "</header>" +
+      '<div class="board-grid">' +
+      '<div class="corner" aria-hidden="true"></div>' +
+      heads +
+      rows +
+      "</div></section>";
+  }
+
+  function updateLevelCounts(levelId, levelCounts, changedIds) {
+    if (!boardRoot || !config) return;
+    var bayTypes = config.bayTypes || [];
+    for (var i = 0; i < bayTypes.length; i++) {
+      var bay = bayTypes[i];
+      var el = boardRoot.querySelector(
+        '[data-count-for="' + cssEscape(levelId) + ":" + cssEscape(bay.id) + '"]'
+      );
+      if (!el) continue;
+      var next = padCount(levelCounts[bay.id], bay.pad);
+      if (el.textContent === next) continue;
+      el.textContent = next;
+      if (!changedIds || changedIds[bay.id]) {
+        el.classList.remove("updated");
+        void el.offsetWidth;
+        el.classList.add("updated");
+        (function (node) {
+          window.setTimeout(function () {
+            node.classList.remove("updated");
+          }, 200);
+        })(el);
+      }
+    }
+  }
+
+  function cssEscape(value) {
+    if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+      return CSS.escape(value);
+    }
+    return String(value).replace(/["\\]/g, "\\$&");
+  }
+
+  function escapeHtml(value) {
+    return String(value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function escapeAttr(value) {
+    return escapeHtml(value).replace(/'/g, "&#39;");
+  }
+
+  function startMqttSafely() {
+    setOffline(true);
+    try {
+      mqttHandle = connectMqtt(config, {
+        onStatus: function (online) {
+          setOffline(!online);
+        },
+        onMessage: handleMessage,
+      });
+    } catch (err) {
+      var msg = err && err.message ? err.message : String(err);
+      debugLog("MQTT start failed: " + msg + " — keeping last UI", "error");
+      setOffline(true);
+    }
+  }
+
+  function main() {
+    debugLog("Boot classic signboard; config=" + configUrl);
+    renderDebugStrip();
+
+    return loadConfig(configUrl)
+      .then(function (cfg) {
+        config = cfg;
+        applyBoardSize(config);
+        countsByLevel = loadLastCounts(config);
+        renderBoard();
+        debugLog(
+          "Config OK · levels=" +
+            ((config.levels && config.levels.length) || 0) +
+            " · broker=" +
+            ((config.broker && config.broker.url) || "(missing)")
+        );
+        startMqttSafely();
+      })
+      .catch(function (err) {
+        var msg = err && err.message ? err.message : String(err);
+        debugLog("Config failed: " + msg + " — keeping HTML shell", "error");
+        setOffline(true);
+        // Keep the inlined first-paint shell (dashes) visible.
+      });
+  }
+
+  global.PGSSignboard = {
+    getCounts: function () {
+      try {
+        return JSON.parse(JSON.stringify(countsByLevel));
+      } catch (e) {
+        return countsByLevel;
+      }
+    },
+    getConfig: function () {
+      return config;
+    },
+    getDebugLog: function () {
+      return debugLines.slice();
+    },
   };
-  persistCounts(config, countsByLevel);
 
-  if (changed.size) {
-    updateLevelCounts(levelId, next, changed);
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", function () {
+      main();
+    });
+  } else {
+    main();
   }
-}
-
-function padCount(value, width) {
-  const n = Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
-  return String(n).padStart(width ?? 2, "0");
-}
-
-function levelShowsEv(level) {
-  return Boolean(level?.showEv);
-}
-
-function renderColHead(bay) {
-  const title = escapeAttr(bay.hint || bay.label || bay.id);
-  const color = bay.color || "currentColor";
-  if (bay.icon) {
-    return `<div class="col-head col-head-icon" data-bay="${escapeAttr(bay.id)}" title="${title}" style="color:${escapeAttr(color)}"><span class="col-head-glyph" aria-label="${escapeAttr(bay.label || bay.id)}">${iconSvg(bay.icon, color)}</span></div>`;
-  }
-  return `<div class="col-head" data-bay="${escapeAttr(bay.id)}" title="${title}" style="color:${escapeAttr(color)}">${escapeHtml(bay.label)}</div>`;
-}
-
-function renderBoard() {
-  const levels = config.levels || [];
-  const bayTypes = config.bayTypes || [];
-  const title = escapeHtml(
-    config.title || "Welcome to Standard Bank Baker Street"
-  );
-
-  const heads = bayTypes.map(renderColHead).join("");
-
-  const rows = levels
-    .map((level) => {
-      const levelCounts = countsByLevel[level.id] || {};
-      const cells = bayTypes
-        .map((bay) => {
-          const show =
-            bay.id !== "ev" || levelShowsEv(level);
-          if (!show) {
-            return `<div class="cell is-empty" data-level="${escapeAttr(level.id)}" data-bay="${escapeAttr(bay.id)}" aria-hidden="true"><span class="count"></span></div>`;
-          }
-          return `<div class="cell" data-level="${escapeAttr(level.id)}" data-bay="${escapeAttr(bay.id)}"><span class="count" data-count-for="${escapeAttr(level.id)}:${escapeAttr(bay.id)}" style="color:${escapeAttr(bay.color)}">${padCount(levelCounts[bay.id], bay.pad)}</span></div>`;
-        })
-        .join("");
-
-      return `
-        <div class="level-label">${escapeHtml(level.label || level.id)}</div>
-        ${cells}`;
-    })
-    .join("");
-
-  boardRoot.innerHTML = `
-    <section class="board" aria-label="Multi-level parking availability">
-      <header class="board-header">
-        <h1 class="board-title">${title}</h1>
-      </header>
-      <div class="board-grid">
-        <div class="corner" aria-hidden="true"></div>
-        ${heads}
-        ${rows}
-      </div>
-    </section>`;
-}
-
-function updateLevelCounts(levelId, levelCounts, changedIds) {
-  for (const bay of config.bayTypes || []) {
-    const el = boardRoot.querySelector(`[data-count-for="${cssEscape(levelId)}:${cssEscape(bay.id)}"]`);
-    if (!el) continue;
-    const next = padCount(levelCounts[bay.id], bay.pad);
-    if (el.textContent === next) continue;
-    el.textContent = next;
-    if (!changedIds || changedIds.has(bay.id)) {
-      el.classList.remove("updated");
-      void el.offsetWidth;
-      el.classList.add("updated");
-      window.setTimeout(() => el.classList.remove("updated"), 200);
-    }
-  }
-}
-
-function cssEscape(value) {
-  if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
-    return CSS.escape(value);
-  }
-  return String(value).replace(/["\\]/g, "\\$&");
-}
-
-function escapeHtml(value) {
-  return String(value)
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-}
-
-function escapeAttr(value) {
-  return escapeHtml(value).replaceAll("'", "&#39;");
-}
-
-window.PGSSignboard = {
-  getCounts: () => structuredClone(countsByLevel),
-  getConfig: () => config,
-};
-
-main().catch((err) => {
-  console.error(err);
-  boardRoot.innerHTML = `<section class="board"><h1 class="board-title">ERR</h1><p style="font-size:100px;padding:80px;color:#ff8080">${escapeHtml(String(err.message || err))}</p></section>`;
-});
+})(typeof window !== "undefined" ? window : this);

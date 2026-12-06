@@ -115,8 +115,14 @@ body.debug-cursor {
 }
 
 .cell[data-bay="disabled"] .count {
-  /* Keep navy dark — glow soft enough not to read as sky blue */
-  text-shadow: 0 0 50px color-mix(in srgb, #0a2a6b 28%, transparent);
+  /* Keep navy dark — simple shadow first for older WebViews (TB40) */
+  text-shadow: 0 0 50px rgba(10, 42, 107, 0.28);
+}
+
+@supports (color: color-mix(in srgb, #000 50%, transparent)) {
+  .cell[data-bay="disabled"] .count {
+    text-shadow: 0 0 50px color-mix(in srgb, #0a2a6b 28%, transparent);
+  }
 }
 
 .col-head[data-bay="ev"] {
@@ -175,8 +181,15 @@ body.debug-cursor {
   letter-spacing: 0.04em;
   line-height: 1;
   font-variant-numeric: tabular-nums;
-  text-shadow: 0 0 80px color-mix(in srgb, currentColor 40%, transparent);
+  /* Fallback glow without color-mix (TB40 / older Chromium) */
+  text-shadow: 0 0 80px rgba(255, 255, 255, 0.22);
   transition: opacity 140ms ease, transform 140ms ease;
+}
+
+@supports (color: color-mix(in srgb, #000 50%, transparent)) {
+  .count {
+    text-shadow: 0 0 80px color-mix(in srgb, currentColor 40%, transparent);
+  }
 }
 
 .count.updated {
@@ -214,6 +227,59 @@ body.debug-cursor {
   50% {
     opacity: 0.35;
   }
+}
+
+.debug-strip {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  max-height: 28%;
+  overflow: auto;
+  pointer-events: none;
+  background: rgba(0, 0, 0, 0.78);
+  border-top: 2px solid #444;
+  color: #c8e6c9;
+  font-family: "Courier New", monospace;
+  font-size: 22px;
+  line-height: 1.35;
+  padding: 12px 20px 16px;
+}
+
+.debug-strip[hidden] {
+  display: none !important;
+}
+
+body.debug-on .debug-strip {
+  display: block;
+}
+
+.debug-strip-inner strong {
+  color: #ffe082;
+  font-weight: 700;
+}
+
+.debug-log {
+  margin: 8px 0 0;
+  padding: 0 0 0 1.2em;
+  list-style: disc;
+}
+
+.debug-log li {
+  margin: 2px 0;
+}
+
+.debug-t {
+  color: #90a4ae;
+}
+
+.debug-error {
+  color: #ff8a80;
+}
+
+.debug-warn {
+  color: #ffcc80;
 }
 
 /* Dev: when the browser window is larger than the panel, keep the board fixed */

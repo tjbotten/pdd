@@ -7,6 +7,7 @@
   "boardHeight": 1440,
   "broker": {
     "url": "ws://localhost:9001",
+    "_comment_broker_url": "TB40/LED players: replace localhost with the Pi LAN IP reachable FROM the player, e.g. ws://172.17.9.x:9001",
     "username": null,
     "password": null,
     "clientIdPrefix": "pgs-signboard"
