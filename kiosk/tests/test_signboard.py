@@ -390,6 +390,13 @@ class ServerTests(unittest.TestCase):
         self.assertIn('grid-template-areas:', css)
         self.assertIn('"traffic weather"', css)
         self.assertIn('"events news"', css)
+        self.assertIn("width: 2160px;", css)
+        self.assertIn("height: 3840px;", css)
+        self.assertIn("zoom: min(100vw / 2160px, 100vh / 3840px);", css)
+        self.assertIn("var BOARD_WIDTH = 2160;", js)
+        self.assertIn("var BOARD_HEIGHT = 3840;", js)
+        self.assertIn("visualViewport", js)
+        self.assertIn("style.zoom", js)
         self.assertNotIn("innerHTML", js)
 
     def test_traffic_endpoint_stays_empty_without_a_key(self):
