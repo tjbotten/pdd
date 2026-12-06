@@ -30,20 +30,36 @@ def _ssl_context(url: str) -> ssl.SSLContext:
     return context
 
 
+def _read(url: str, request: urllib.request.Request, timeout: float) -> bytes:
+    """Fetch the body and close the socket, including an HTTP error response.
+
+    ``HTTPError`` is the response object. ``urlopen`` raises it before a
+    ``with`` block can close it, and the socket stays open until collection.
+    """
+    response = None
+    try:
+        response = urllib.request.urlopen(request, timeout=timeout, context=_ssl_context(url))
+        return response.read()
+    except urllib.error.HTTPError as exc:
+        try:
+            raise UpstreamError(f"HTTP {exc.code}") from exc
+        finally:
+            exc.close()
+    except urllib.error.URLError as exc:
+        raise UpstreamError("connection failed") from exc
+    except TimeoutError as exc:
+        raise UpstreamError("timed out") from exc
+    finally:
+        if response is not None:
+            response.close()
+
+
 def get_bytes(url: str, timeout: float = 8, headers: dict | None = None) -> bytes:
     request_headers = {"User-Agent": USER_AGENT, "Accept": "*/*"}
     if headers:
         request_headers.update(headers)
     request = urllib.request.Request(url, headers=request_headers)
-    try:
-        with urllib.request.urlopen(request, timeout=timeout, context=_ssl_context(url)) as response:
-            return response.read()
-    except urllib.error.HTTPError as exc:
-        raise UpstreamError(f"HTTP {exc.code}") from exc
-    except urllib.error.URLError as exc:
-        raise UpstreamError("connection failed") from exc
-    except TimeoutError as exc:
-        raise UpstreamError("timed out") from exc
+    return _read(url, request, timeout)
 
 
 def get_json(url: str, timeout: float = 8, headers: dict | None = None):
@@ -64,15 +80,7 @@ def post_json(url: str, payload: dict, timeout: float = 8, headers: dict | None 
     if headers:
         request_headers.update(headers)
     request = urllib.request.Request(url, data=body, headers=request_headers)
-    try:
-        with urllib.request.urlopen(request, timeout=timeout, context=_ssl_context(url)) as response:
-            raw = response.read()
-    except urllib.error.HTTPError as exc:
-        raise UpstreamError(f"HTTP {exc.code}") from exc
-    except urllib.error.URLError as exc:
-        raise UpstreamError("connection failed") from exc
-    except TimeoutError as exc:
-        raise UpstreamError("timed out") from exc
+    raw = _read(url, request, timeout)
     try:
         return json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import gc
 import http.client
 import http.cookiejar
 import io
@@ -16,7 +17,7 @@ import unittest
 import urllib.parse
 import urllib.request
 from contextlib import redirect_stdout
-from http.server import BaseHTTPRequestHandler
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import sys
@@ -25,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from signboard import news, store, traffic, weather
 from signboard.config import TRAFFIC_GRACE_SECONDS, TRAFFIC_TTL_SECONDS
-from signboard.http_util import UpstreamError
+from signboard.http_util import UpstreamError, get_bytes
 from signboard.server import (
     AddressUnavailable,
     KioskServer,
@@ -35,6 +36,10 @@ from signboard.server import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _fd_count() -> int:
+    return len(os.listdir("/proc/self/fd"))
 
 
 class TrafficTests(unittest.TestCase):
@@ -317,6 +322,21 @@ class StoreTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 store.add_post(path, "x" * 181)
 
+    def test_repeated_reads_do_not_leak_descriptors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "announcements.db"
+            store.add_post(path, "Lobby closes at 18:00")
+            gc.collect()
+            gc.disable()
+            try:
+                before = _fd_count()
+                for _ in range(50):
+                    self.assertEqual(len(store.list_posts(path)), 1)
+                after = _fd_count()
+            finally:
+                gc.enable()
+            self.assertLessEqual(after, before + 2)
+
 
 class ServerTests(unittest.TestCase):
     def setUp(self):
@@ -501,6 +521,25 @@ class ServerTests(unittest.TestCase):
         status, _html = self._open("/")
         self.assertEqual(status, 200)
 
+    def test_many_requests_do_not_grow_file_descriptors(self):
+        self._open("/")
+        self._open("/api/announcements")
+        self._open("/api/traffic")
+        gc.collect()
+        gc.disable()
+        try:
+            before = _fd_count()
+            for _ in range(40):
+                for path in ("/", "/api/announcements", "/api/traffic"):
+                    status, _body = self._open(path)
+                    self.assertEqual(status, 200)
+            after = _fd_count()
+        finally:
+            gc.enable()
+        # A leaked SQLite connection or client socket would add one descriptor
+        # per request. A handful of idle thread sockets is the slack.
+        self.assertLessEqual(after, before + 4)
+
 
 class BindRetryTests(unittest.TestCase):
     def test_unassigned_address_is_not_local(self):
@@ -635,6 +674,48 @@ class BindRetryTests(unittest.TestCase):
         self.assertIn("EnvironmentFile=/etc/kiosk/kiosk.env", text)
         self.assertIn("python3 app.py", text)
         self.assertIn("StartLimitIntervalSec=0", text)
+
+
+class UpstreamSocketTests(unittest.TestCase):
+    def test_fetches_close_sockets_on_success_and_http_errors(self):
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.0"
+
+            def log_message(self, fmt, *args):
+                return
+
+            def do_GET(self):
+                code = 503 if self.path.startswith("/err") else 200
+                body = b"x"
+                self.send_response(code)
+                self.send_header("Content-Length", "1")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.write(body)
+
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        port = httpd.server_address[1]
+        try:
+            get_bytes(f"http://127.0.0.1:{port}/err")
+        except UpstreamError:
+            pass
+        self.assertEqual(get_bytes(f"http://127.0.0.1:{port}/ok"), b"x")
+        gc.collect()
+        gc.disable()
+        try:
+            before = _fd_count()
+            for _ in range(40):
+                with self.assertRaises(UpstreamError):
+                    get_bytes(f"http://127.0.0.1:{port}/err")
+                self.assertEqual(get_bytes(f"http://127.0.0.1:{port}/ok"), b"x")
+            after = _fd_count()
+        finally:
+            gc.enable()
+        self.assertLessEqual(after, before + 4)
 
 
 class LiveFeedTests(unittest.TestCase):
