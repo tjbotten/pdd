@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Capture 256×144 signboard screenshots for demo evidence.
+ * Capture 2560×1440 signboard screenshots for demo evidence.
  * Optional: npm install --save-dev puppeteer
  */
 import puppeteer from "puppeteer";
@@ -11,6 +11,10 @@ const outDir = process.argv[2] || "/cursor/stores/self/media";
 const base =
   process.env.SIGNBOARD_URL ||
   "http://127.0.0.1:8080/kiosk/signboard/?cursor=1";
+const BOARD_W = 2560;
+const BOARD_H = 1440;
+/** Use 1× for full panel; set SIGNBOARD_DPR=2 for a 2× scaled preview PNG. */
+const DPR = Number(process.env.SIGNBOARD_DPR || 1);
 
 await mkdir(outDir, { recursive: true });
 
@@ -22,22 +26,39 @@ const browser = await puppeteer.launch({
 
 async function shot(name, url, waitMs = 2000) {
   const page = await browser.newPage();
-  await page.setViewport({ width: 256, height: 144, deviceScaleFactor: 2 });
+  await page.setViewport({
+    width: BOARD_W,
+    height: BOARD_H,
+    deviceScaleFactor: DPR,
+  });
   await page.goto(url, { waitUntil: "networkidle2", timeout: 30000 });
   await page.waitForSelector(".board-grid .count", { timeout: 15000 });
   await new Promise((r) => setTimeout(r, waitMs));
+  const size = await page.$eval(".app", (el) => ({
+    width: el.offsetWidth,
+    height: el.offsetHeight,
+  }));
+  if (size.width !== BOARD_W || size.height !== BOARD_H) {
+    console.warn(
+      `unexpected .app size ${size.width}×${size.height} (expected ${BOARD_W}×${BOARD_H})`
+    );
+  }
   const file = path.join(outDir, name);
-  await page.screenshot({ path: file, type: "png", clip: { x: 0, y: 0, width: 256, height: 144 } });
-  console.log("wrote", file);
+  await page.screenshot({
+    path: file,
+    type: "png",
+    clip: { x: 0, y: 0, width: BOARD_W, height: BOARD_H },
+  });
+  console.log("wrote", file, `(app ${size.width}×${size.height}, dpr ${DPR})`);
   await page.close();
   return file;
 }
 
 try {
-  await shot("signboard-256-initial.png", base, 1500);
-  await shot("signboard-256-live-mqtt.png", base, 4000);
+  await shot("signboard-2560-initial.png", base, 1500);
+  await shot("signboard-2560-live-mqtt.png", base, 4000);
   await shot(
-    "signboard-256-offline.png",
+    "signboard-2560-offline.png",
     "http://127.0.0.1:8080/kiosk/signboard/?cursor=1&config=../../config/display-signboard-256-offline-demo.json",
     3000
   );

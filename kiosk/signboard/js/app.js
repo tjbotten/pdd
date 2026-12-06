@@ -1,6 +1,7 @@
 /**
- * 256×144 multi-level parking signboard (B2–B5).
+ * 2560×1440 multi-level parking signboard (B2–B5).
  * Reuses shared MQTT client; layout is independent of the portrait B1 kiosk.
+ * Canvas size comes from CSS defaults, overridden by config.board / boardWidth / boardHeight.
  */
 
 import {
@@ -10,7 +11,10 @@ import {
 import { iconSvg } from "../../js/icons.js";
 
 const STORAGE_KEY = "pgs-signboard-last-counts";
+const DEFAULT_BOARD_W = 2560;
+const DEFAULT_BOARD_H = 1440;
 const params = new URLSearchParams(window.location.search);
+/** Same path the Pi already uses — file targets 2560×1440; name kept for compatibility. */
 const configUrl = params.get("config") || "../../config/display-signboard-256.json";
 
 if (params.has("cursor")) {
@@ -26,6 +30,7 @@ let countsByLevel = {};
 
 async function main() {
   config = await loadConfig(configUrl);
+  applyBoardSize(config);
   countsByLevel = loadLastCounts(config);
   renderBoard();
   setOffline(true);
@@ -45,6 +50,41 @@ async function loadConfig(url) {
   const res = await fetch(url, { cache: "no-store" });
   if (!res.ok) throw new Error(`Failed to load config: ${url} (${res.status})`);
   return res.json();
+}
+
+/**
+ * Resolve canvas CSS pixels from config.
+ * Prefers boardWidth/boardHeight; else parses board like "2560x1440".
+ */
+function resolveBoardSize(cfg) {
+  let w = Number(cfg?.boardWidth);
+  let h = Number(cfg?.boardHeight);
+  if ((!Number.isFinite(w) || w <= 0 || !Number.isFinite(h) || h <= 0) && typeof cfg?.board === "string") {
+    const m = /^(\d+)\s*[x×]\s*(\d+)$/i.exec(cfg.board.trim());
+    if (m) {
+      w = Number(m[1]);
+      h = Number(m[2]);
+    }
+  }
+  return {
+    width: Number.isFinite(w) && w > 0 ? Math.floor(w) : DEFAULT_BOARD_W,
+    height: Number.isFinite(h) && h > 0 ? Math.floor(h) : DEFAULT_BOARD_H,
+  };
+}
+
+function applyBoardSize(cfg) {
+  const { width, height } = resolveBoardSize(cfg);
+  const root = document.documentElement;
+  root.style.setProperty("--board-w", `${width}px`);
+  root.style.setProperty("--board-h", `${height}px`);
+  const vp = document.querySelector('meta[name="viewport"]');
+  if (vp) {
+    vp.setAttribute(
+      "content",
+      `width=${width}, height=${height}, initial-scale=1, maximum-scale=1, user-scalable=no`
+    );
+  }
+  document.title = `PGS Signboard ${width}×${height}`;
 }
 
 function loadLastCounts(cfg) {
@@ -242,5 +282,5 @@ window.PGSSignboard = {
 
 main().catch((err) => {
   console.error(err);
-  boardRoot.innerHTML = `<section class="board"><h1 class="board-title">ERR</h1><p style="font-size:10px;padding:8px;color:#ff8080">${escapeHtml(String(err.message || err))}</p></section>`;
+  boardRoot.innerHTML = `<section class="board"><h1 class="board-title">ERR</h1><p style="font-size:100px;padding:80px;color:#ff8080">${escapeHtml(String(err.message || err))}</p></section>`;
 });

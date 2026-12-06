@@ -42,7 +42,7 @@ Or open `http://localhost:8080/kiosk/?screen=welcome`.
 ## Layouts
 
 - **Portrait pillar (B1):** matches the client mockup — level header, GENERAL / DISABLED / EV / WEALTH rows, Standard Bank-style footer. Open `kiosk/`.
-- **256×144 multi-level signboard (B2–B5):** fixed 256×144 panel — GEN + HC on every level, EV only on B2. Open `kiosk/signboard/`. See [docs/signboard-256.md](docs/signboard-256.md).
+- **2560×1440 multi-level signboard (B2–B5):** fixed 2560×1440 panel (16:9) — Parking + handicapped on every level, EV only on B2. Open `kiosk/signboard/`. See [docs/signboard-256.md](docs/signboard-256.md).
 
 ```bash
 # Signboard demo (same broker + static server as above)
@@ -50,12 +50,12 @@ npm run publish:signboard
 # → http://localhost:8080/kiosk/signboard/?cursor=1
 ```
 
-Point `broker.url` in [`config/display-signboard-256.json`](config/display-signboard-256.json) at Mosquitto WebSockets, e.g. `ws://192.168.1.10:9001`.
+Point `broker.url` in [`config/display-signboard-256.json`](config/display-signboard-256.json) at Mosquitto WebSockets, e.g. `ws://192.168.1.10:9001`. (Filename kept for Pi default path; canvas is 2560×1440.)
 
 ## Docs
 
 - [MQTT topic & payload schema](docs/mqtt-schema.md)
-- [256×144 signboard run notes](docs/signboard-256.md)
+- [2560×1440 signboard run notes](docs/signboard-256.md)
 - [Pi Chromium kiosk runbook](docs/pi-kiosk-runbook.md)
 - Per-display config examples: [`config/display-b1.json`](config/display-b1.json), [`config/display-signboard-256.json`](config/display-signboard-256.json)
 
@@ -64,7 +64,7 @@ Point `broker.url` in [`config/display-signboard-256.json`](config/display-signb
 | Path | Role |
 |------|------|
 | `kiosk/` | Portrait bay-count Chromium kiosk |
-| `kiosk/signboard/` | 256×144 multi-level LED/LCD board |
+| `kiosk/signboard/` | 2560×1440 multi-level LED/LCD board |
 | `config/` | Per-display JSON (level(s), broker, topics, branding) |
 | `mosquitto/` | Local demo broker config (WS enabled) |
 | `scripts/publish-demo.mjs` | Sample B1 count publisher |
