@@ -79,6 +79,8 @@ The board is a **subscriber only**. Publishers (Node-RED, demo script) use MQTT 
 
 Header: **Welcome to Standard Bank Baker Street** (no “Free Bays” title). Handicapped column uses the accessibility icon in navy (`#0a2a6b`), not “HC” text.
 
+**Last-update clock** (top-left, `HH:mm:ss` local): prefers MQTT availability payload `ts` when present; otherwise wall clock at the moment the UI applies a coalesced paint (`uiUpdateIntervalMs`, default 30000). Updates in place with digits — not a page reload.
+
 Wealth / special bays are ignored on this board.
 
 ## Topic map

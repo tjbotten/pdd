@@ -60,6 +60,7 @@
 
   var boardRoot = document.getElementById("board-root");
   var offlineEl = document.getElementById("offline-indicator");
+  var lastUpdateEl = document.getElementById("last-update");
   var debugEl = document.getElementById("debug-strip");
 
   var config = null;
@@ -79,6 +80,8 @@
   var mqttFirstPaintPending = true;
   var offlineTimer = null;
   var offlineVisible = false;
+  /** Newest MQTT availability `ts` (ms) seen since boot; preferred for the clock. */
+  var latestPayloadTsMs = null;
 
   function parseUiInterval(raw) {
     var n = Number(raw);
@@ -522,6 +525,37 @@
     applyAvailability(levelId, data);
   }
 
+  /** Parse availability payload `ts` (ISO string or unix sec/ms) → ms, or null. */
+  function parsePayloadTs(data) {
+    if (!data || data.ts == null || data.ts === "") return null;
+    var raw = data.ts;
+    if (typeof raw === "number") {
+      if (!Number.isFinite(raw)) return null;
+      return raw < 1e12 ? Math.floor(raw * 1000) : Math.floor(raw);
+    }
+    var parsed = Date.parse(String(raw));
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+
+  function pad2(n) {
+    return n < 10 ? "0" + n : String(n);
+  }
+
+  /** Short local clock for 256×144: HH:mm:ss */
+  function formatClockLocal(ms) {
+    var d = new Date(ms);
+    if (!Number.isFinite(d.getTime())) return "--:--";
+    return pad2(d.getHours()) + ":" + pad2(d.getMinutes()) + ":" + pad2(d.getSeconds());
+  }
+
+  /** In-place text only — never remount chrome. */
+  function paintLastUpdate(ms) {
+    if (!lastUpdateEl) return;
+    var next = formatClockLocal(ms);
+    if (lastUpdateEl.textContent === next) return;
+    lastUpdateEl.textContent = next;
+  }
+
   /**
    * Merge telemetry into memory only. Screen digits update via requestUiPaint
    * (≤1 paint / uiMinIntervalMs after the first connect flush).
@@ -538,6 +572,13 @@
       for (var i = 0; i < dk.length; i++) source[dk[i]] = data[dk[i]];
       var ck = Object.keys(data.counts);
       for (var j = 0; j < ck.length; j++) source[ck[j]] = data.counts[ck[j]];
+    }
+
+    var tsMs = parsePayloadTs(data);
+    var tsNewer = false;
+    if (tsMs != null && (latestPayloadTsMs == null || tsMs > latestPayloadTsMs)) {
+      latestPayloadTsMs = tsMs;
+      tsNewer = true;
     }
 
     var prev = countsByLevel[levelId] || {};
@@ -559,22 +600,29 @@
       }
     }
 
-    if (!changed) return;
+    if (!changed && !tsNewer) return;
 
-    var updated = {};
-    var existingLevels = Object.keys(countsByLevel);
-    for (var e = 0; e < existingLevels.length; e++) {
-      updated[existingLevels[e]] = countsByLevel[existingLevels[e]];
+    if (changed) {
+      var updated = {};
+      var existingLevels = Object.keys(countsByLevel);
+      for (var e = 0; e < existingLevels.length; e++) {
+        updated[existingLevels[e]] = countsByLevel[existingLevels[e]];
+      }
+      updated[levelId] = next;
+      countsByLevel = updated;
+      persistCounts(config, countsByLevel);
     }
-    updated[levelId] = next;
-    countsByLevel = updated;
-    persistCounts(config, countsByLevel);
-    requestUiPaint("mqtt");
+    requestUiPaint(changed ? "mqtt" : "mqtt-ts");
   }
 
   function requestUiPaint(reason) {
     uiPaintPending = true;
-    if (mqttFirstPaintPending && reason === "mqtt") {
+    // First MQTT flush after connect (counts and/or payload ts) bypasses the 30s cap once.
+    if (
+      mqttFirstPaintPending &&
+      reason &&
+      String(reason).indexOf("mqtt") === 0
+    ) {
       mqttFirstPaintPending = false;
       flushUiPaint("first-connect");
       return;
@@ -603,8 +651,20 @@
     uiPaintPending = false;
     lastUiPaintAt = Date.now();
     paintAllCounts();
+    // Prefer newest MQTT payload ts; else wall clock when this coalesced paint applies.
+    var clockMs =
+      latestPayloadTsMs != null ? latestPayloadTsMs : lastUiPaintAt;
+    paintLastUpdate(clockMs);
     if (debugEnabled && reason && reason !== "hydrate") {
-      debugLog("UI paint (" + reason + ") interval=" + uiMinIntervalMs + "ms");
+      debugLog(
+        "UI paint (" +
+          reason +
+          ") interval=" +
+          uiMinIntervalMs +
+          "ms · clock=" +
+          formatClockLocal(clockMs) +
+          (latestPayloadTsMs != null ? " (payload ts)" : " (wall)")
+      );
     }
   }
 
@@ -804,6 +864,9 @@
     },
     getUiIntervalMs: function () {
       return uiMinIntervalMs;
+    },
+    getLastUpdateMs: function () {
+      return latestPayloadTsMs;
     },
     forcePaint: function () {
       uiPaintPending = true;
