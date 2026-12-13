@@ -146,7 +146,7 @@ Use **http** (not file://). Trailing path `/kiosk/signboard/` matters so relativ
 5b. **UI paint coalesce** — digits refresh at most every **30000 ms** (`uiUpdateIntervalMs` / `?uiInterval=`), even if a demo publisher fires every 2.5s.
 6. **CDN independence** — mqtt.js is vendored under `kiosk/signboard/vendor/` (no unpkg). Google Fonts are optional; system fallbacks keep text readable if fonts.googleapis.com is blocked.
 7. **Debug strip** — `?debug=1` shows config URL, broker URL, and recent connect/subscribe/errors at the bottom of the board.
-8. **Canvas** — logical size is **256×144** CSS pixels; TB40/LED player handles wall scaling.
+8. **Canvas** — logical size is **256×144** CSS pixels; TB40/LED player handles wall scaling. `html`/`body`/`.app` use `--board-w`/`--board-h` (256×144). Header gutters must not inflate nowrap title min-content past the canvas (`min-width: 0` + ellipsis); a prior symmetric `padding: 0 34px` pushed `scrollWidth` to ~303 and mis-scaled TB40.
 
 ### Likely blank-screen causes (historical)
 
